@@ -9,7 +9,8 @@
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "ai:check": "npm --prefix backend run ai:check --silent",
-    "assistant:upgrade": "npm --prefix backend run assistant:upgrade --silent"
+    "assistant:upgrade": "npm --prefix backend run assistant:upgrade --silent",
+    "assistant:eval": "npm --prefix backend run assistant:eval --silent --"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",

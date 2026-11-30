@@ -16,7 +16,8 @@
     "demo:reset": "node scripts/resetDemo.js && npm run seed:all",
     "ai:check": "node scripts/aiCheck.js",
     "assistant:upgrade": "node scripts/upgradeAssistant.js",
-    "import:geo:osm": "node scripts/importGeoOsm.js"
+    "import:geo:osm": "node scripts/importGeoOsm.js",
+    "assistant:eval": "node scripts/assistantEval.js"
   },
   "keywords": [],
   "author": "",
