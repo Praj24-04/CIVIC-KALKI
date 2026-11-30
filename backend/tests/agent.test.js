@@ -66,6 +66,8 @@ describe('Civic assistant', () => {
     citizen = await createTestUser({ role: 'citizen' });
     director = await createTestUser({ role: 'director' });
     coordinator = await createTestUser({ role: 'coordinator_area', assignedArea: WARD });
+    // An area keeps its name on a record only when an area coordinator covers it.
+    await createTestUser({ role: 'coordinator_area', assignedArea: OTHER_WARD });
     citizenUser = { user_id: citizen.user.user_id, role: 'citizen', name: citizen.user.name };
     grievance = await prisma.entityType.findFirst({ where: { name: 'Grievance' } });
     wardRow = await prisma.jurisdictionMaster.create({ data: { name: WARD, type: 'ward', status: 'active' } });

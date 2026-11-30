@@ -183,6 +183,26 @@ describe('L1 — locations through OpenStreetMap', () => {
       expect(e.latitude).toBeCloseTo(18.49);
     });
 
+    test('a listed ward with no area coordinator goes to the general coordinator, place kept', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      const r = await skipExtras(id, await say(id, WARD));
+      expect(r.type).toBe('confirm');
+      const sent = await say(id, 'yes');
+      expect(sent.type).toBe('submitted');
+      expect(sent.text).not.toMatch(new RegExp(`${WARD} area coordinator`));
+      const e = await prisma.entity.findUnique({ where: { entity_id: sent.entity_id } });
+      expect(e.jurisdiction_id).toBe(rows.ward.jurisdiction_id);
+      expect(e.area).toBeNull();
+    });
+
+    test('a ward with an area coordinator keeps its name (any letter case)', async () => {
+      const coord = await createTestUser({ role: 'coordinator_area', assignedArea: WARD.toUpperCase() });
+      expect(await locator.areaFor(WARD)).toBe(WARD);
+      await prisma.user.delete({ where: { user_id: coord.user.user_id } }).catch(() => {});
+      expect(await locator.areaFor(WARD)).toBeNull();
+    });
+
     test('a city with its own area coordinator keeps the city as the area', async () => {
       const coord = await createTestUser({ role: 'coordinator_area', assignedArea: CITY });
       const id = sid();

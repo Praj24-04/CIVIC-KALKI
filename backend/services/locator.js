@@ -229,36 +229,47 @@ function matchJurisdiction(place, rows) {
       if (compact(row.name) !== key) continue;
       const depth = ancestorsAgree(row);
       if (depth < 0) continue;
-      if (!best || depth > best.depth) best = { id: row.jurisdiction_id, name: row.name, type: row.type, depth };
+      const exact = row.name.trim().toLowerCase() === String(part).trim().toLowerCase();
+      // Deeper wins; at the same depth the exact name wins ("Pune" over "Pune District").
+      if (!best || depth > best.depth || (depth === best.depth && exact && !best.exact)) {
+        best = { id: row.jurisdiction_id, name: row.name, type: row.type, depth, exact };
+      }
     }
-    if (best) return best;
+    if (best) return { id: best.id, name: best.name, type: best.type, depth: best.depth };
   }
   return null;
 }
 
 /**
- * Where a record about this place goes: the jurisdiction, and the area name
- * that decides the reviewer. A ward with no children, or any place an area
- * coordinator is assigned to, keeps its name as the area; otherwise the area is
- * left empty, which puts the record in the general coordinator's queue.
+ * The area a record carries, which decides who reviews it: the place's name
+ * when an area coordinator is assigned to it, otherwise none, which puts the
+ * record in the general coordinator's queue (workflowEngine.areaScopeError,
+ * locationVisibility). Without this, a record under a named area with no area
+ * coordinator could be reviewed by no coordinator at all.
  */
+async function areaFor(name) {
+  const wanted = String(name || '').trim();
+  if (!wanted) return null;
+  const coordinator = await prisma.user.findFirst({
+    where: { role: 'coordinator_area', assignedArea: { equals: wanted, mode: 'insensitive' } },
+    select: { user_id: true },
+  });
+  return coordinator ? wanted : null;
+}
+
+/** Where a record about this place goes: { id, name, type, area } or null. */
 async function routeFor(place) {
   const rows = await loadJurisdictions();
   const match = matchJurisdiction(place, rows);
   if (!match) return null;
-  const hasChildren = rows.some((r) => r.parent_id === match.id);
-  let area = hasChildren ? null : match.name;
-  if (!area) {
-    const coordinator = await prisma.user.findFirst({ where: { role: 'coordinator_area', assignedArea: match.name }, select: { user_id: true } });
-    if (coordinator) area = match.name;
-  }
-  return { id: match.id, name: match.name, type: match.type, area };
+  return { id: match.id, name: match.name, type: match.type, area: await areaFor(match.name) };
 }
 
 module.exports = {
   search,
   reverse,
   routeFor,
+  areaFor,
   matchJurisdiction,
   isEnabled,
   ATTRIBUTION,

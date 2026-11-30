@@ -726,9 +726,9 @@ async function fileRequest(session, user, sessionId) {
     ward = await prisma.jurisdictionMaster.findFirst({ where: { jurisdiction_id: session.ward.id, status: 'active' } });
     if (!ward) throw Object.assign(new Error('That area is not available.'), { statusCode: 400 });
   }
-  // No area: the record has none, which puts it in the general coordinator's queue.
-  // An area found through OpenStreetMap carries its own routing (locator.routeFor).
-  const area = ward ? (session.ward.area === undefined ? ward.name : session.ward.area) : null;
+  // The area decides the reviewer: kept only when an area coordinator is assigned
+  // to it; otherwise none, which puts the record in the general coordinator's queue.
+  const area = ward ? await locator.areaFor(ward.name) : null;
   const located = locatedFor(session);
 
   // 3. The workflow must let this person send their own draft.
