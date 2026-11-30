@@ -791,6 +791,34 @@ async function statusReply(user) {
   return { type: 'status', text: `Here are your latest requests:\n\n${lines}\n\nYou can open any of them under My requests.` };
 }
 
+/**
+ * The report this person was in the middle of, asked again after something else
+ * (a status check) came up mid-conversation. Nothing in the draft changes; the
+ * pending question (or the summary card) is repeated with `lead` before it.
+ * Null when there is no half-filled report. Used by the LangGraph engine.
+ */
+async function resumeReply(sessionId, user, lead = '') {
+  const session = sessions.get(sessionId);
+  if (!session || session.userId !== user.user_id || !session.service) return null;
+  if (!['collecting', 'confirming'].includes(session.phase)) return null;
+  touchSession(sessionId);
+  const wards = await loadWards();
+  let reply;
+  if (session.phase === 'confirming') {
+    reply = confirmReply(session, `${lead ? `${lead} ` : ''}Here is what I will send:`);
+    reply = { ...reply, editable: editableOf(session, wards) };
+  } else {
+    // The spot and the photo are asked once; repeat whichever was just asked.
+    if (session.asked === '__place') session.askedPlace = false;
+    if (session.asked === '__photo') session.askedPhoto = false;
+    reply = nextStep(session, wards, lead);
+    delete reply._ask;
+    reply.voice = 'rules';
+  }
+  const progress = progressOf(session);
+  return progress ? { ...reply, progress } : reply;
+}
+
 /** Put validated values into the draft; return what was accepted and what was refused. */
 function absorb(session, values) {
   const accepted = [];
@@ -1214,7 +1242,9 @@ async function conversationTurn(sessionId, userMessage, user, attachedFile, edit
     clearSession(sessionId);
     return { type: 'cancelled', text: 'Okay, I have dropped it. Nothing was sent.' };
   }
-  if (read.intent === 'status') return statusReply(user);
+  // Mid-report, only plain status words are a status question; "update it, the
+  // area is Aundh" is a correction to the report.
+  if (read.intent === 'status' && understanding.isPlainStatus(message)) return statusReply(user);
 
   // ── Confirmation: only a plain yes sends it ───────────────────────────────
   if (session.phase === 'confirming') {
@@ -1330,6 +1360,15 @@ module.exports = {
   continueFormFilling,
   clearSession,
   matchFileToParameter,
+  // used by the LangGraph engine (services/agentGraph.js)
+  resumeReply,
+  statusReply,
+  plainStatus,
+  reference,
+  activeService: (sessionId, user) => {
+    const s = sessions.get(sessionId);
+    return s && s.userId === user.user_id && s.service && ['collecting', 'confirming'].includes(s.phase) ? s.service.label : null;
+  },
   // exposed for tests
   _sessions: sessions,
   _loadServiceCatalog: loadServiceCatalog,

@@ -102,6 +102,15 @@ const CANCEL = /\b(cancel|never ?mind|forget it|stop this|start over|discard|dro
 const STATUS = /\b(status|any update|updates?|track|tracking|what happened|whats happening|what is happening|progress)\b.*\b(request|requests|complaint|complaints|report|reports|case|cases|it|mine|my)\b|\bmy (requests|complaints|reports|cases)\b|^(status|track|updates?)$/;
 const CORRECTION = /\b(actually|sorry|i meant|i mean|not .+ but|change|correct|instead|wrong|should be|make it|update)\b/;
 
+/**
+ * Plain status words only ("status", "track", "my requests"). In the middle of
+ * a report this is what counts as a status question, so a correction such as
+ * "update it, the area is Aundh" stays with the report.
+ */
+function isPlainStatus(message) {
+  return /\b(status|track|tracking)\b|\bmy (requests|complaints|reports|cases)\b/.test(normalize(message));
+}
+
 function ruleIntent(message) {
   const n = normalize(message);
   if (!n) return 'other';
@@ -394,6 +403,7 @@ module.exports = {
   chooseService,
   readDetails,
   ruleIntent,
+  isPlainStatus,
   scoreServices,
   findWard,
   closeWards,
