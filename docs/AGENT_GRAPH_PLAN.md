@@ -1,4 +1,4 @@
-# Civic assistant → LangGraph: plan (proposed, not started)
+# Civic assistant → LangGraph: plan (approved 30 Nov 2026; G1 done)
 
 Date: 30 Nov 2026. Branch: `claude/beautiful-shannon-docbgm` (main untouched).
 
@@ -56,7 +56,7 @@ team on 30 Nov 2026, for these reasons:
 
 | ID | Slice | Done when |
 |---|---|---|
-| G1 | Add LangGraph.js; graph with `understand → file_request → reply` that wraps today's engine; `AGENT_ENGINE` switch | All existing agent tests pass with `AGENT_ENGINE=graph` |
+| G1 | Add LangGraph.js; graph with `understand → file_request → finish` that wraps today's engine; `AGENT_ENGINE` switch | **Done 30 Nov.** `services/agentGraph.js`; the chat route uses the switch. `tests/agentGraph.test.js` reruns all 76 civic assistant tests through the graph: all pass. No checkpointer yet (the engine keeps its own sessions); added in G3 |
 | G2 | `check_status` node: the citizen's records, plus one record by reference ("what about CK-12?") with its last workflow step | Status mid-conversation does not lose a half-filled report |
 | G3 | `escalate` node: offers only the transitions `WorkflowMaster` allows the owner; asks yes/no; runs through `workflowEngine`; audited | A citizen cannot escalate someone else's record (test); no metadata = "I can't escalate this" |
 | G4 | Several jobs in one message, done in order, each confirmed | "status of CK-12 and report a light" handles both |

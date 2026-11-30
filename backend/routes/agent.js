@@ -19,7 +19,9 @@ const path    = require('path');
 const fs      = require('fs');
 const router  = express.Router();
 const { verifyToken }       = require('../middleware/auth');
-const { continueFormFilling, clearSession } = require('../services/agentFormFiller');
+const { clearSession } = require('../services/agentFormFiller');
+// Classic engine or the LangGraph wrapper, chosen by AGENT_ENGINE (default classic).
+const { chatTurn } = require('../services/agentGraph');
 const { isSupported } = require('../services/agentLanguage');
 
 // ── Reuse the same uploads directory as /files ────────────────────────────────
@@ -125,7 +127,7 @@ router.post(
 
       // The language picked in the app; the assistant also follows the script typed in.
       const lang = typeof req.body?.lang === 'string' && isSupported(req.body.lang.trim()) ? req.body.lang.trim() : 'en';
-      const result = await continueFormFilling(cleanSessionId, cleanMessage, user, [], attachedFile, { lang, edits });
+      const result = await chatTurn(cleanSessionId, cleanMessage, user, [], attachedFile, { lang, edits });
 
       return res.status(200).json({ success: true, data: result });
     } catch (err) {

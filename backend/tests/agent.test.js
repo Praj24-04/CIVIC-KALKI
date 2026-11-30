@@ -30,7 +30,9 @@ const request = require('supertest');
 const app = require('../index');
 const prisma = require('../db');
 const { createTestUser, cleanupAll } = require('./helpers/authHelper');
-const { continueFormFilling, clearSession, matchFileToParameter, _sessions, _validateValue, _loadServiceCatalog } = require('../services/agentFormFiller');
+const { continueFormFilling: classicTurn, clearSession, matchFileToParameter, _sessions, _validateValue, _loadServiceCatalog } = require('../services/agentFormFiller');
+// tests/agentGraph.test.js runs this whole file again through the LangGraph engine.
+const continueFormFilling = process.env.AGENT_ENGINE === 'graph' ? require('../services/agentGraph').runTurn : classicTurn;
 
 const reply = (obj) => ({ response: { text: () => JSON.stringify(obj) } });
 const never = () => new Promise(() => {});
