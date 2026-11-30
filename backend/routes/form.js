@@ -424,9 +424,13 @@ router.get('/forms/:formId/schema', async (req, res, next) => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Civic assistant settings of an existing module (admin, director)
-//   GET /forms/assistant/:entityTypeId  → { asks, fields: [{ parameter_id, label, field_type, mandatory, chat }] }
-//   PUT /forms/assistant/:entityTypeId  ← { asks?: { ask_area, ask_spot, ask_photo },
+//   GET /forms/assistant/:entityTypeId  → { asks, escalation, fields: [{ parameter_id, label, field_type, mandatory, chat }] }
+//     escalation: { after_days, set, workflow_allows } — how long a request waits
+//     before its citizen may escalate it from the assistant (default 3), whether
+//     that was set, and whether this module's workflow gives citizens such a move.
+//   PUT /forms/assistant/:entityTypeId  ← { asks?: { ask_area, ask_spot, ask_photo, escalate_after_days },
 //                                           fields?: [{ parameter_id, chat }] }
+//     escalate_after_days: whole days 0-365, or null for the default.
 // Same rules as the No-Code Builder (services/assistantSettings.js). The
 // assistant reads them on its next turn; no restart.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -436,6 +440,17 @@ async function moduleParams(entityTypeId) {
     where: { subsectionMaster: { sectionMaster: { formMaster: { entity_type_id: entityTypeId } } } },
     orderBy: [{ subsection_id: 'asc' }, { display_order: 'asc' }, { parameter_id: 'asc' }],
     select: { parameter_id: true, label: true, field_key: true, field_type: true, mandatory: true, options: true },
+  });
+}
+
+/** Does this module's workflow give citizens a move after sending (such as escalating)? */
+async function workflowLetsCitizensEscalate(entityTypeId) {
+  const rows = await prisma.workflowMaster.findMany({ where: { entity_type_id: entityTypeId }, select: { trigger: true, action: true, stage: true } });
+  return rows.some((r) => {
+    const roles = String(r.stage || '').split(',').map((x) => x.trim().toLowerCase());
+    const from = String(r.trigger || '').trim().toLowerCase();
+    const to = String(r.action || '').trim().toLowerCase();
+    return roles.includes('citizen') && from && from !== 'draft' && to && to !== 'deleted' && to !== from;
   });
 }
 
@@ -449,12 +464,18 @@ router.get('/forms/assistant/:entityTypeId', verifyToken, checkRole(['admin', 'd
     const type = await prisma.entityType.findUnique({ where: { entity_type_id: entityTypeId } });
     if (!type) return next(createError(`Module ${entityTypeId} was not found.`, 404));
     const params = await moduleParams(entityTypeId);
+    const asks = await assistantSettings.readAsks(prisma, entityTypeId);
     return res.json({
       success: true,
       data: {
         entity_type_id: entityTypeId,
         name: type.name,
-        asks: await assistantSettings.readAsks(prisma, entityTypeId),
+        asks,
+        escalation: {
+          after_days: assistantSettings.escalateAfterDays(asks),
+          set: asks.escalate_after_days !== undefined,
+          workflow_allows: await workflowLetsCitizensEscalate(entityTypeId),
+        },
         roles: assistantSettings.ROLES,
         role_types: assistantSettings.ROLE_TYPES,
         fields: params.map((p) => ({
@@ -487,6 +508,8 @@ router.put('/forms/assistant/:entityTypeId', verifyToken, checkRole(['admin', 'd
       nextChat.set(p.parameter_id, chat);
     }
     errors.push(...assistantSettings.roleErrors(params.map((p) => ({ label: p.label, chat: nextChat.get(p.parameter_id) }))));
+    const daysError = assistantSettings.escalateDaysError(req.body.asks);
+    if (daysError) errors.push(daysError);
     if (errors.length) return next(createError(errors.join(' '), 400));
 
     const asks = await prisma.$transaction(async (tx) => {

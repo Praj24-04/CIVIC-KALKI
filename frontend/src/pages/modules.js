@@ -196,6 +196,7 @@ async function openAssistantSettings(entityTypeId) {
           <label style="display:flex; gap:6px; align-items:center;"><input type="checkbox" id="ask-spot" ${data.asks.ask_spot ? 'checked' : ''}> The exact spot</label>
           <label style="display:flex; gap:6px; align-items:center;"><input type="checkbox" id="ask-photo" ${data.asks.ask_photo ? 'checked' : ''}> A photo</label>
         </div>
+        ${escalationSettingHtml(data.escalation)}
         <div style="overflow-x:auto;">
           <table style="width:100%; border-collapse:collapse; font-size:0.875rem;">
             <thead><tr style="text-align:left; border-bottom:1px solid var(--border);">
@@ -222,10 +223,18 @@ async function openAssistantSettings(entityTypeId) {
       if (get('order') && get('order').value !== '') chat.order = Number(get('order').value);
       return { parameter_id: Number(tr.getAttribute('data-param')), chat: Object.keys(chat).length ? chat : null };
     });
+    const daysInput = document.getElementById('escalate-days');
+    const daysRaw = daysInput ? daysInput.value.trim() : '';
+    if (daysRaw !== '' && !(/^\d{1,3}$/.test(daysRaw) && Number(daysRaw) <= 365)) {
+      toastError('The escalation wait must be a whole number of days from 0 to 365.');
+      return;
+    }
     const asks = {
       ask_area: document.getElementById('ask-area').checked,
       ask_spot: document.getElementById('ask-spot').checked,
       ask_photo: document.getElementById('ask-photo').checked,
+      // Empty means "use the default".
+      escalate_after_days: daysRaw === '' ? null : Number(daysRaw),
     };
     try {
       await apiForms.saveAssistant(entityTypeId, { fields, asks });
@@ -234,4 +243,26 @@ async function openAssistantSettings(entityTypeId) {
       toastError(err.message || 'Could not save the assistant settings.');
     }
   });
+}
+
+/**
+ * How long a request waits before its citizen may escalate it from the civic
+ * assistant. Empty uses the default (3 days). When the module's workflow gives
+ * citizens no such move, the box is still shown, with a note that it has no
+ * effect until the workflow does.
+ */
+function escalationSettingHtml(escalation) {
+  const e = escalation || { after_days: 3, set: false, workflow_allows: false };
+  const note = e.workflow_allows
+    ? 'Citizens can escalate their own request from the assistant once it has waited this long without a decision. 0 allows it at once.'
+    : 'This module\'s workflow does not let citizens escalate yet, so this has no effect until a citizen step is added to the workflow.';
+  return `
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:-4px 0 16px; font-size:0.9rem;">
+          <label for="escalate-days" style="font-weight:600;">Citizens may escalate after</label>
+          <input type="number" id="escalate-days" min="0" max="365" step="1" inputmode="numeric"
+            value="${e.set ? escapeHtml(String(e.after_days)) : ''}" placeholder="${escapeHtml(String(e.after_days))}"
+            style="width:5.5em;" aria-describedby="escalate-days-note">
+          <span>days without a decision</span>
+          <div id="escalate-days-note" style="flex-basis:100%; color:var(--text-muted); font-size:0.8rem;">${escapeHtml(note)} Leave it empty for the default (3 days).</div>
+        </div>`;
 }

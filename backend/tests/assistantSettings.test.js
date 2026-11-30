@@ -72,6 +72,55 @@ describe('Civic assistant settings', () => {
     await prisma.$disconnect();
   });
 
+  describe('escalation wait (Modules page)', () => {
+    let grievanceId, passportId, savedRow;
+    const get = (id) => request(app).get(`/forms/assistant/${id}`).set(admin.headers);
+    const put = (id, asks, headers = admin.headers) => request(app).put(`/forms/assistant/${id}`).set(headers).send({ asks });
+    beforeAll(async () => {
+      await require('../seed').seedEscalation(prisma);
+      grievanceId = (await prisma.entityType.findFirst({ where: { name: 'Grievance' } })).entity_type_id;
+      passportId = (await prisma.entityType.findFirst({ where: { name: 'Citizen Passport' } })).entity_type_id;
+      const row = await prisma.dashboardMaster.findFirst({ where: { entity_type_id: grievanceId, widget_name: 'assistant_config' }, orderBy: { dashboard_id: 'desc' } });
+      savedRow = row ? { id: row.dashboard_id, filter: row.filter } : null;
+    });
+    afterAll(async () => {
+      if (savedRow) await prisma.dashboardMaster.update({ where: { dashboard_id: savedRow.id }, data: { filter: savedRow.filter } });
+    });
+
+    test('shows the wait (default 3) and whether the workflow lets citizens escalate', async () => {
+      const g = await get(grievanceId);
+      expect(g.body.data.escalation).toMatchObject({ after_days: 3, set: false, workflow_allows: true });
+      const p = await get(passportId);
+      expect(p.body.data.escalation.workflow_allows).toBe(false);
+    });
+
+    test('saving 0 allows escalation at once; empty goes back to the default', async () => {
+      const asks = { ask_area: true, ask_spot: true, ask_photo: true };
+      let res = await put(grievanceId, { ...asks, escalate_after_days: 0 });
+      expect(res.status).toBe(200);
+      expect((await get(grievanceId)).body.data.escalation).toMatchObject({ after_days: 0, set: true });
+      res = await put(grievanceId, { ...asks, escalate_after_days: null });
+      expect(res.status).toBe(200);
+      expect((await get(grievanceId)).body.data.escalation).toMatchObject({ after_days: 3, set: false });
+    });
+
+    test('a wait that is not 0-365 whole days is refused, and nothing changes', async () => {
+      const asks = { ask_area: true, ask_spot: true, ask_photo: true };
+      await put(grievanceId, { ...asks, escalate_after_days: 5 });
+      for (const bad of [-1, 2.5, 400, 'soon']) {
+        const res = await put(grievanceId, { ...asks, escalate_after_days: bad });
+        expect(res.status).toBe(400);
+        expect(res.body.message || res.body.error || '').toMatch(/escalation wait/i);
+      }
+      expect((await get(grievanceId)).body.data.escalation.after_days).toBe(5);
+    });
+
+    test('only admins and directors can change it', async () => {
+      const res = await put(grievanceId, { escalate_after_days: 0 }, citizen.headers);
+      expect(res.status).toBe(403);
+    });
+  });
+
   describe('editing an existing module (A1c)', () => {
     let typeId;
     let params;

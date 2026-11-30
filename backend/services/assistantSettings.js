@@ -97,6 +97,18 @@ function sanitizeAsks(raw) {
   return out;
 }
 
+/**
+ * The error for an escalate_after_days that was sent but is not usable, or
+ * null. null and '' are fine: they mean "use the default".
+ */
+function escalateDaysError(raw) {
+  if (!raw || typeof raw !== 'object' || !('escalate_after_days' in raw)) return null;
+  const v = raw.escalate_after_days;
+  if (v === null || v === '') return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 0 && n <= 365 ? null : 'The escalation wait must be a whole number of days from 0 to 365.';
+}
+
 /** Days before a citizen may escalate from the assistant: the setting, or 3. */
 function escalateAfterDays(asks) {
   return asks && Number.isInteger(asks.escalate_after_days) ? asks.escalate_after_days : DEFAULT_ESCALATE_AFTER_DAYS;
@@ -118,8 +130,10 @@ async function writeAsks(client, entityTypeId, raw) {
     where: { entity_type_id: Number(entityTypeId), widget_name: ASSISTANT_CONFIG_WIDGET },
     orderBy: { dashboard_id: 'desc' },
   });
-  // Saving the ask_* switches keeps an escalation wait set earlier.
-  if (asks.escalate_after_days === undefined && existing && existing.filter) {
+  // Saving the ask_* switches keeps an escalation wait set earlier; sending
+  // escalate_after_days: null clears it (back to the default).
+  const leftOut = !(raw && typeof raw === 'object' && 'escalate_after_days' in raw);
+  if (leftOut && asks.escalate_after_days === undefined && existing && existing.filter) {
     try {
       const before = sanitizeAsks(JSON.parse(existing.filter));
       if (before.escalate_after_days !== undefined) asks.escalate_after_days = before.escalate_after_days;
@@ -144,6 +158,7 @@ module.exports = {
   withChat,
   sanitizeAsks,
   escalateAfterDays,
+  escalateDaysError,
   DEFAULT_ESCALATE_AFTER_DAYS,
   readAsks,
   writeAsks,
