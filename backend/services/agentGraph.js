@@ -4,29 +4,28 @@
  * Turned on with AGENT_ENGINE=graph; the default ("classic") calls the filing
  * engine directly.
  *
- *                      ┌─► check_status ─┐
- *   START → understand ┼─► escalate ─────┼─► finish → END
- *                      └─► file_request ─┘
+ *                                 ┌─► check_status ─┐
+ *   START → understand → next_job ┼─► escalate ─────┼─► next_job … → finish → END
+ *                                 └─► file_request ─┘
  *
- *   understand    picks the job for this message, by rules (no AI):
- *                 "escalate" (or "nothing happened yet") → escalate;
- *                 a status question or a reference number → check_status;
- *                 anything else → file_request.
+ *   understand    the jobs in this message, by rules (services/agentJobs.js):
+ *                 usually one; "status of PR-00012 and there is a broken light
+ *                 on MG Road" is two. Status and escalation first, the report last.
+ *   next_job      takes the next job off the queue, or goes to finish.
  *   check_status  (G2) read only: the latest requests, or one by reference.
  *   escalate      (G3) the citizen's own request moves on in its workflow
- *                 (services/agentEscalate.js). It pauses twice with LangGraph's
+ *                 (services/agentEscalate.js). It pauses with LangGraph's
  *                 interrupt(): "Which one?" when several could go, and always
- *                 "Escalate PR-…? yes/no" before anything changes.
+ *                 "Shall I escalate PR-…? yes/no". Jobs after it wait.
  *   file_request  (G1) today's engine (agentFormFiller), unchanged.
- *   finish        returns the reply.
+ *   finish        hands the replies to runTurn, which joins them into one.
  *
- * A half-filled report is kept through check_status and escalate, and its
- * question (or summary card) is asked again afterwards.
+ * A half-filled report is kept through status and escalation, and its question
+ * (or summary card) is asked again afterwards.
  *
  * Pauses are kept by an in-memory checkpointer (MemorySaver), one thread per
  * user and chat session, for 30 minutes like the engine's own sessions. A
- * thread is deleted as soon as its turn ends without a pause, so nothing
- * accumulates. No new tables.
+ * thread is deleted as soon as its turn ends without a pause. No new tables.
  */
 
 const { StateGraph, Annotation, START, END, interrupt, Command, MemorySaver } = require('@langchain/langgraph');
@@ -35,6 +34,7 @@ const status = require('./agentStatus');
 const escalation = require('./agentEscalate');
 const language = require('./agentLanguage');
 const understanding = require('./agentIntentRouter');
+const { splitJobs } = require('./agentJobs');
 const { executeWorkflowTransition } = require('./workflowEngine');
 
 const JOBS = ['file_request', 'check_status', 'escalate'];
@@ -44,58 +44,60 @@ const YES_NO = [{ label: 'Yes', value: 'yes' }, { label: 'No', value: 'no' }];
 const ChatState = Annotation.Root({
   /** { sessionId, message, user, attachedFile, options } for this turn. */
   turn: Annotation(),
-  /** The job `understand` chose. */
-  job: Annotation(),
-  /** The reply sent back to the citizen, in the shape the chat screens already use. */
-  output: Annotation(),
+  /** Jobs still to do: [{ job, text }]. */
+  jobs: Annotation(),
+  /** The job being done now: { job, text }. */
+  current: Annotation(),
+  /** Each job's reply, in order: [{ job, reply }]. */
+  replies: Annotation({ reducer: (a, b) => a.concat(b), default: () => [] }),
 });
 
-/** Which job this message is for. Rules only. */
-function understand(state) {
-  const { sessionId, message, user, attachedFile, options } = state.turn;
-  // An attachment or summary-card edits always belong to the report.
-  if (attachedFile || (options && options.edits)) return { job: 'file_request' };
-  const midReport = Boolean(engine.activeService(sessionId, user));
-  if (String(user.role || '').toLowerCase() === 'citizen' && escalation.isEscalateRequest(message, { midReport })) return { job: 'escalate' };
-  return { job: status.isStatusQuestion(message, { midReport }) ? 'check_status' : 'file_request' };
-}
-
-async function fileRequest(state) {
-  const { sessionId, message, user, attachedFile, options } = state.turn;
-  const output = await engine.continueFormFilling(sessionId, message, user, [], attachedFile, options);
-  return { output };
-}
-
-/** After a side job, ask the half-filled report's question again. */
-async function backToReport(sessionId, user, answer) {
-  const label = engine.activeService(sessionId, user);
-  if (!label) return answer;
-  const resumed = await engine.resumeReply(sessionId, user, `${answer.text}\n\nNow, back to your report.`);
-  return resumed ? { ...resumed, status: answer } : answer;
-}
+const isCitizen = (user) => String(user.role || '').toLowerCase() === 'citizen';
 
 function localize(reply, turn) {
   const lang = language.replyLanguage(turn.options && turn.options.lang, turn.message);
   return language.localizeReply(reply, lang);
 }
 
+/** The jobs in this message. Rules only. */
+function understand(state) {
+  const { sessionId, message, user, attachedFile, options } = state.turn;
+  // An attachment or summary-card edits always belong to the report.
+  if (attachedFile || (options && options.edits)) return { jobs: [{ job: 'file_request', text: message }] };
+  const midReport = Boolean(engine.activeService(sessionId, user));
+  return { jobs: splitJobs(message, { midReport, canEscalate: isCitizen(user) }) };
+}
+
+function nextJob(state) {
+  const [current, ...rest] = state.jobs || [];
+  return { current: current || null, jobs: rest };
+}
+
+async function fileRequest(state) {
+  const { sessionId, user, attachedFile, options } = state.turn;
+  const reply = await engine.continueFormFilling(sessionId, state.current.text, user, [], attachedFile, options);
+  return { replies: [{ job: 'file_request', reply }] };
+}
+
 async function checkStatus(state) {
-  const { sessionId, message, user } = state.turn;
-  let answer = await status.statusAnswer(user, message);
+  const { user } = state.turn;
+  const text = state.current.text;
+  let answer = await status.statusAnswer(user, text);
   // A record that could be escalated now: say how.
-  if (answer.entity_id && String(user.role || '').toLowerCase() === 'citizen') {
+  if (answer.entity_id && isCitizen(user)) {
     const c = await escalation.check(user, answer.entity_id);
     if (c.ok) answer = { ...answer, text: `${answer.text} You can ask me to ${escalation.moveWords(c.action)} it: say "escalate ${c.ref}".` };
   }
-  return { output: await localize(await backToReport(sessionId, user, answer), state.turn) };
+  return { replies: [{ job: 'check_status', reply: await localize(answer, state.turn) }] };
 }
 
 async function escalate(state) {
-  const { sessionId, message, user } = state.turn;
-  const done = async (reply) => ({ output: await localize(await backToReport(sessionId, user, reply), state.turn) });
+  const { user } = state.turn;
+  const text = state.current.text;
+  const done = async (reply) => ({ replies: [{ job: 'escalate', reply: await localize(reply, state.turn) }] });
 
   // 1. Which request.
-  let id = status.referenceIn(message);
+  let id = status.referenceIn(text);
   if (id === null) {
     const list = await escalation.candidates(user);
     if (!list.length) {
@@ -157,33 +159,66 @@ async function escalate(state) {
   });
 }
 
-function finish(state) {
-  return { output: state.output };
+function finish() {
+  return {};
 }
 
 const checkpointer = new MemorySaver();
 
 const graph = new StateGraph(ChatState)
   .addNode('understand', understand)
+  .addNode('next_job', nextJob)
   .addNode('file_request', fileRequest)
   .addNode('check_status', checkStatus)
   .addNode('escalate', escalate)
   .addNode('finish', finish)
   .addEdge(START, 'understand')
-  .addConditionalEdges('understand', (state) => (JOBS.includes(state.job) ? state.job : 'file_request'), {
-    file_request: 'file_request',
-    check_status: 'check_status',
-    escalate: 'escalate',
-  })
-  .addEdge('file_request', 'finish')
-  .addEdge('check_status', 'finish')
-  .addEdge('escalate', 'finish')
+  .addEdge('understand', 'next_job')
+  .addConditionalEdges('next_job', (state) => {
+    if (!state.current) return 'finish';
+    return JOBS.includes(state.current.job) ? state.current.job : 'file_request';
+  }, { file_request: 'file_request', check_status: 'check_status', escalate: 'escalate', finish: 'finish' })
+  .addEdge('file_request', 'next_job')
+  .addEdge('check_status', 'next_job')
+  .addEdge('escalate', 'next_job')
   .addEdge('finish', END)
   .compile({ checkpointer });
 
+// ── One reply from several ──────────────────────────────────────────────────
+
+/** Put earlier answers in front of a reply; a summary card carries them in its lead. */
+function withPrefix(reply, before) {
+  if (!before.length) return reply;
+  const head = before.join('\n\n');
+  const out = { ...reply, text: `${head}\n\n${reply.text || ''}`.trim() };
+  if (reply.type === 'confirm') out.lead = `${head}\n\n${reply.lead || 'Here is what I will send:'}`;
+  return out;
+}
+
+/**
+ * Join this turn's replies. One reply comes back as it is. After status or
+ * escalation, a half-filled report's question (or summary card) is asked again.
+ */
+async function compose(entries, turn) {
+  if (!entries.length) return { type: 'guidance', text: 'Tell me what is going on, in your own words.' };
+  const ranReport = entries.some((e) => e.job === 'file_request');
+  const last = entries[entries.length - 1].reply;
+  const sideReplies = entries.filter((e) => e.job !== 'file_request').map((e) => e.reply);
+
+  if (!ranReport && engine.activeService(turn.sessionId, turn.user)) {
+    const resumed = await engine.resumeReply(turn.sessionId, turn.user, 'Now, back to your report.');
+    if (resumed) {
+      const out = withPrefix(await localize(resumed, turn), sideReplies.map((r) => r.text));
+      return { ...out, status: last };
+    }
+  }
+  if (entries.length === 1) return last;
+  return withPrefix(last, entries.slice(0, -1).map((e) => e.reply.text));
+}
+
 // ── Paused conversations ────────────────────────────────────────────────────
 
-const paused = new Map(); // thread id → last time it paused
+const paused = new Map(); // thread id → { at, shown }: when it paused, replies already shown
 
 async function forget(threadId) {
   paused.delete(threadId);
@@ -192,7 +227,7 @@ async function forget(threadId) {
 
 async function sweep() {
   const now = Date.now();
-  for (const [threadId, at] of paused) if (now - at > THREAD_TTL_MS) await forget(threadId);
+  for (const [threadId, p] of paused) if (now - p.at > THREAD_TTL_MS) await forget(threadId);
 }
 
 /** The question this thread is paused on, if any: the interrupt's value. */
@@ -221,20 +256,24 @@ async function runTurn(sessionId, message, user, _unused = [], attachedFile = nu
 
   const question = await pausedOn(config);
   let result;
+  let shown = 0;
   if (question && !attachedFile && answers(question, message)) {
+    shown = paused.get(threadId).shown;
     result = await graph.invoke(new Command({ resume: String(message || '') }), config);
   } else {
     if (question || paused.has(threadId)) await forget(threadId);
-    result = await graph.invoke({ turn, job: null, output: null }, config);
+    result = await graph.invoke({ turn, jobs: [], current: null }, config);
   }
 
+  const fresh = (result.replies || []).slice(shown);
   const asked = result.__interrupt__ && result.__interrupt__[0];
   if (asked) {
-    paused.set(threadId, Date.now());
-    return localize(asked.value.reply, turn);
+    // Paused: show what is done so far, then the question. Jobs after it wait.
+    paused.set(threadId, { at: Date.now(), shown: (result.replies || []).length });
+    return withPrefix(await localize(asked.value.reply, turn), fresh.map((e) => e.reply.text));
   }
   await forget(threadId);
-  return result.output;
+  return compose(fresh, turn);
 }
 
 /** "graph" when AGENT_ENGINE=graph, otherwise "classic". */
