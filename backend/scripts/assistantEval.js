@@ -1,10 +1,8 @@
 /**
  * CIVIC-KALKI — civic assistant test run (slice G5): `npm run assistant:eval`.
  *
- * Ten scripted citizen conversations through the real LangGraph engine and
- * whatever AI backend/.env switches on (Gemini, or your own model with
- * AI_PROVIDER=openai), then a results table. Run it once per AI setting to
- * compare them.
+ * Ten scripted citizen conversations through the real LangGraph engine, with
+ * Gemini if backend/.env has a key (rules only otherwise), then a results table.
  *
  * Writes nothing to the records: every report stops at its summary card (it is
  * never sent), and an escalation question is answered "no". It reads the demo
@@ -227,8 +225,7 @@ async function runConversation(c, user, refs, verbose) {
   });
   const refs = open.map((e) => `PR-${String(e.entity_id).padStart(5, '0')}`);
 
-  const provider = aiClient.getProvider();
-  const ai = aiClient.isConfigured() ? `${provider === 'openai' ? 'own model' : 'Gemini'} (${aiClient.getModelName()})` : 'none (rules only)';
+  const ai = aiClient.isConfigured() ? `Gemini (${aiClient.getModelName()})` : 'none (rules only)';
   console.log('CIVIC-KALKI — civic assistant test run');
   console.log(`AI: ${ai} · Location lookup: ${locator.isEnabled() ? 'OpenStreetMap' : 'off'} · Citizen: ${CITIZEN_EMAIL} · Their requests used: ${refs.join(', ') || 'none'}`);
   console.log('Nothing is sent: reports stop at the summary card, escalations are answered "no".\n');
@@ -262,7 +259,7 @@ async function runConversation(c, user, refs, verbose) {
 
   const dir = path.join(__dirname, '..', 'eval-results');
   fs.mkdirSync(dir, { recursive: true });
-  const tag = aiClient.isConfigured() ? (provider === 'openai' ? 'own-model' : 'gemini') : 'rules-only';
+  const tag = aiClient.isConfigured() ? 'gemini' : 'rules-only';
   const file = path.join(dir, `assistant-eval-${tag}-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.md`);
   fs.writeFileSync(file, report);
   console.log(`Saved: ${file}`);
