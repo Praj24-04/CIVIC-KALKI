@@ -495,6 +495,8 @@ const TITLE_PREAMBLES = [
 // Only once an opening was removed: "a complaint about the drain" -> "drain…",
 // but "The drain on our road is blocked" keeps its own first word.
 const LEADING_ARTICLE = /^(?:an?|the|some)\s+/i;
+// "… for a week and it stinks", "… since 3 days": how long is the date field's job.
+const TITLE_DURATION = /\s+(?:for|since|from)\s+(?:(?:a|an|one|two|three|four|five|few|several|many|the last|the past|last|past|\d+)\s+)*(?:day|days|week|weeks|month|months|hour|hours|morning|evening|night|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|long|ages)\b.*$/i;
 const TITLE_TIME_WORDS = /\s+(?:today|yesterday|tonight|last night|this (?:morning|afternoon|evening)|just now|recently)$/i;
 
 /** The subject of the request, in the resident's words, without the openings. */
@@ -508,6 +510,9 @@ function ruleSubject(source) {
   }
   if (t !== original) t = t.replace(LEADING_ARTICLE, '').trim();
   // The date is its own field; it does not belong in the title.
+  // A long title loses its trailing "for a week and it stinks"; a short one
+  // ("garbage not collected for a week") reads fine and keeps it.
+  if (t.length > 40) t = t.replace(TITLE_DURATION, '').trim();
   t = t.replace(TITLE_TIME_WORDS, '').trim();
   // A long first sentence: its first clause is usually the problem itself.
   const clause = t.split(/[,;]| - /)[0].trim();
@@ -538,7 +543,7 @@ function titleFrom(session) {
   // The most specific place known: the neighbourhood found on the map
   // ("Bibwewadi"), not only the jurisdiction that handles it ("Pune").
   const located = locatedFor(session);
-  const ward = (located && String(located.label).split(',')[0].trim()) || (session.ward && session.ward.name);
+  const ward = (located && (located.areaName || String(located.label).split(',')[0].trim())) || (session.ward && session.ward.name);
   const suffix = ward && !subject.toLowerCase().includes(ward.toLowerCase()) ? ` in ${ward}` : '';
   const room = 80 - suffix.length;
   if (subject.length > room) subject = `${subject.slice(0, room - 1).trim()}…`;
@@ -571,7 +576,7 @@ function teamFor(ward) {
 /** Use a found place as the area of this report. */
 function useRoute(session, place, route) {
   session.ward = { id: route.id, name: route.name, area: route.area };
-  session.located = { wardId: route.id, label: place.label, latitude: place.latitude, longitude: place.longitude };
+  session.located = { wardId: route.id, label: place.label, areaName: place.areaName || null, latitude: place.latitude, longitude: place.longitude };
 }
 
 async function locatePlace(session, text, { allowGuess = true } = {}) {

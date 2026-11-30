@@ -150,12 +150,18 @@ function toPlace(row) {
   // A short, readable label: the place, its city and its state.
   const city = row.address.city || row.address.town || row.address.village || row.address.state_district || row.address.county;
   const label = [...new Set([parts[0], city, row.address.state].filter(Boolean))].join(', ');
+  // An area people live in, or something in one (a flyover, a shop)?
+  const isArea = ['place', 'boundary'].includes(row.category) || AREA_TYPES.includes(row.addresstype);
+  const a = row.address;
   return {
     label,
     latitude: Number.isFinite(latitude) ? latitude : null,
     longitude: Number.isFinite(longitude) ? longitude : null,
     parts,
     countryCode: String(row.address.country_code || '').toLowerCase() || null,
+    isArea,
+    // The area to name in a title: the place itself, or the area it sits in.
+    areaName: isArea ? parts[0] : (a.neighbourhood || a.suburb || a.quarter || a.village || a.town || a.city || null),
   };
 }
 
@@ -231,6 +237,8 @@ function photonToPlace(feature) {
     longitude: Number.isFinite(Number(lon)) ? Number(lon) : null,
     parts,
     countryCode: String(p.countrycode || '').toLowerCase() || null,
+    isArea: ['place', 'boundary'].includes(p.osm_key) || PHOTON_AREA_TYPES.includes(p.type),
+    areaName: (['place', 'boundary'].includes(p.osm_key) || PHOTON_AREA_TYPES.includes(p.type)) ? p.name : (p.locality || p.district || p.city || null),
   };
 }
 
@@ -301,7 +309,17 @@ function spellingMatch(text, place) {
  */
 async function lookup(text, suggestSpelling = null) {
   const exact = await search(text);
-  if (exact) return { place: exact, how: 'map', confirm: false };
+  if (exact && exact.isArea !== false) return { place: exact, how: 'map', confirm: false };
+
+  // Nominatim found only something *in* an area ("karvenagar" → the Karvenagar
+  // Flyover, because OpenStreetMap writes the area "Karve Nagar"). Photon, which
+  // forgives spacing and typos, may know the area itself.
+  if (exact) {
+    const area = await photonSearch(text);
+    const match = spellingMatch(text, area);
+    if (area && area.isArea && match) return { place: area, how: 'photon', confirm: match !== 'exact' };
+    return { place: exact, how: 'map', confirm: false };
+  }
 
   const fuzzy = await photonSearch(text);
   const fuzzyMatch = spellingMatch(text, fuzzy);

@@ -217,8 +217,14 @@ function isJudgement(field) {
  */
 const FUZZY_MAX_AREAS = 60;
 
-/** Find a ward the message names. Longest name first, whole words only. */
-function findWard(message, wards) {
+/**
+ * Find a ward the message names. Longest name first, whole words only.
+ * `minNameLength`: ignore shorter names. With thousands of places listed, a
+ * short one is often an ordinary word too ("paani nahi aa raha" is not the
+ * town of Raha), so outside an answer to "which area?" only longer names count.
+ */
+function findWard(message, allWards, { minNameLength = 0 } = {}) {
+  const wards = minNameLength ? allWards.filter((w) => compact(w.name).length >= minNameLength) : allWards;
   const n = ` ${normalize(message)} `;
   const sorted = [...wards].sort((a, b) => b.name.length - a.name.length);
   const exact = sorted.find((w) => n.includes(` ${normalize(w.name)} `));
@@ -350,7 +356,7 @@ async function readDetails({ message, fields, wards, askedKey = null, history = 
   const rules = {
     intent: intent === 'file' && phase === 'confirm' && CORRECTION.test(normalize(message)) ? 'correct' : intent,
     values,
-    ward: findWard(message, wards),
+    ward: findWard(message, wards, { minNameLength: askedKey === '__ward' || wards.length <= FUZZY_MAX_AREAS ? 0 : 6 }),
     place: findPlace(message),
     source: 'rules',
     aiUnavailable: false,

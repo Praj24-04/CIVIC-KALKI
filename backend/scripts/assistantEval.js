@@ -13,6 +13,8 @@
  *   npm run assistant:eval                    (from the project root or backend/)
  *   npm run assistant:eval -- --only=3,6      (some conversations)
  *   npm run assistant:eval -- --verbose       (print every turn)
+ *   npm run assistant:eval -- --pause=20      (wait 20 s between conversations,
+ *                                              to stay under Gemini's free per-minute limit)
  *
  * The table is also saved to backend/eval-results/ (not committed).
  */
@@ -130,7 +132,17 @@ function answerFor(reply, answers, used) {
   return 'skip';
 }
 
+// AI busy, quota or failure messages, counted per conversation instead of printed.
+let aiFailures = 0;
+const realWarn = console.warn;
+console.warn = (...args) => {
+  const text = args.map(String).join(' ');
+  if (/\[AI CLIENT\]|AI unavailable|AI call failed|429|503/.test(text)) { aiFailures += 1; return; }
+  realWarn(...args);
+};
+
 async function runConversation(c, user, refs, verbose) {
+  aiFailures = 0;
   const fill = (s) => String(s).replace(/{REF1}/g, refs[0] || 'PR-00000').replace(/{REF2}/g, refs[1] || refs[0] || 'PR-00000');
   const sessionId = `eval-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const turns = [];
@@ -174,6 +186,7 @@ async function runConversation(c, user, refs, verbose) {
 
   const times = turns.map((t) => t.ms);
   return {
+    aiFailures,
     name: c.name,
     pass: checks.every(([, ok]) => ok),
     // Asked the same question again after an answer in the citizen's own words.
@@ -199,6 +212,8 @@ async function runConversation(c, user, refs, verbose) {
   const verbose = args.includes('--verbose');
   const onlyArg = args.find((a) => a.startsWith('--only='));
   const only = onlyArg ? onlyArg.slice(7).split(',').map(Number).filter(Boolean) : null;
+  const pauseArg = args.find((a) => a.startsWith('--pause='));
+  const pauseMs = pauseArg ? Math.max(0, Number(pauseArg.slice(8)) || 0) * 1000 : 0;
 
   const dbUser = await prisma.user.findFirst({ where: { email: CITIZEN_EMAIL }, select: { user_id: true, name: true, role: true } });
   if (!dbUser) {
@@ -221,10 +236,11 @@ async function runConversation(c, user, refs, verbose) {
   const results = [];
   for (const [i, c] of CONVERSATIONS.entries()) {
     if (only && !only.includes(i + 1)) continue;
+    if (results.length && pauseMs) await new Promise((r) => setTimeout(r, pauseMs));
     process.stdout.write(`${String(i + 1).padStart(2)}. ${c.name} … `);
     const r = await runConversation(c, user, refs, verbose);
     results.push({ n: i + 1, ...r });
-    console.log(`${r.pass ? 'PASS' : 'FAIL'} (${r.turns} turns, ${(r.totalMs / 1000).toFixed(1)} s)${r.failed.length ? ` — missed: ${r.failed.join('; ')}` : ''}`);
+    console.log(`${r.pass ? 'PASS' : 'FAIL'} (${r.turns} turns, ${(r.totalMs / 1000).toFixed(1)} s${r.aiFailures ? `, ${r.aiFailures} AI failure(s)` : ''})${r.failed.length ? ` — missed: ${r.failed.join('; ')}` : ''}`);
   }
 
   const passed = results.filter((r) => r.pass).length;
@@ -234,11 +250,11 @@ async function runConversation(c, user, refs, verbose) {
     '',
     `AI: ${ai} · Location lookup: ${locator.isEnabled() ? 'OpenStreetMap' : 'off'} · Engine: LangGraph`,
     '',
-    `**${passed} of ${results.length} passed.** Median reply time across conversations: ${allTimes.length ? allTimes[Math.floor(allTimes.length / 2)] : 0} ms.`,
+    `**${passed} of ${results.length} passed.** Median reply time across conversations: ${allTimes.length ? allTimes[Math.floor(allTimes.length / 2)] : 0} ms. AI failures (busy, quota, timeout): ${results.reduce((a, r) => a + r.aiFailures, 0)}${results.some((r) => r.aiFailures) ? ' — where there were failures, those replies came from the rules, so rerun later to see the AI\'s full effect.' : '.'}`,
     '',
-    '| # | Conversation | Result | Turns | Questions | Not understood | AI-worded replies | AI title | Median reply | Slowest reply | Title | Where |',
-    '|---|---|---|---|---|---|---|---|---|---|---|---|',
-    ...results.map((r) => `| ${r.n} | ${r.name} | ${r.pass ? 'PASS' : `FAIL: ${r.failed.join('; ')}`} | ${r.turns} | ${r.questions} | ${r.repeats} | ${r.aiWorded} | ${r.aiTitle ? 'yes' : 'no'} | ${r.medianMs} ms | ${r.maxMs} ms | ${(r.title || '').replace(/\|/g, '/')} | ${(r.where || '').replace(/\|/g, '/')} |`),
+    '| # | Conversation | Result | Turns | Questions | Not understood | AI failures | AI-worded replies | AI title | Median reply | Slowest reply | Title | Where |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+    ...results.map((r) => `| ${r.n} | ${r.name} | ${r.pass ? 'PASS' : `FAIL: ${r.failed.join('; ')}`} | ${r.turns} | ${r.questions} | ${r.repeats} | ${r.aiFailures} | ${r.aiWorded} | ${r.aiTitle ? 'yes' : 'no'} | ${r.medianMs} ms | ${r.maxMs} ms | ${(r.title || '').replace(/\|/g, '/')} | ${(r.where || '').replace(/\|/g, '/')} |`),
     '',
   ];
   const report = lines.join('\n');

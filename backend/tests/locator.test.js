@@ -31,6 +31,10 @@ const PLACES = {
     { name: 'Karvenagar Flyover', category: 'highway', addresstype: 'road', address: { road: 'Karvenagar Flyover', village: TOWN, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.48', lon: '73.82' },
     { name: 'Karve Nagar', category: 'place', addresstype: 'suburb', address: { suburb: 'Karve Nagar', city: CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.49', lon: '73.82' },
   ],
+  // OpenStreetMap writes the area "Karve Nagar": Nominatim finds only the flyover for "karvenagar".
+  [`karvenagar, ${CITY.toLowerCase()}`]: [
+    { name: 'Karvenagar Flyover', category: 'highway', addresstype: 'road', address: { road: 'Karvenagar Flyover', village: TOWN, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.48', lon: '73.82' },
+  ],
   [`flyover only, ${CITY.toLowerCase()}`]: [
     { name: 'Karvenagar Flyover', category: 'highway', addresstype: 'road', address: { road: 'Karvenagar Flyover', village: TOWN, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.48', lon: '73.82' },
   ],
@@ -50,6 +54,7 @@ const PHOTON = {
   bibewadi: [photonFeature('Bibwewadi')],
   [`xyzabc, ${CITY.toLowerCase()}`]: [photonFeature('Shivajinagar')],
   [`photonville, ${CITY.toLowerCase()}`]: [photonFeature('Photonville')],
+  [`karvenagar, ${CITY.toLowerCase()}`]: [photonFeature('Karve Nagar')],
 };
 
 let server;
@@ -172,6 +177,17 @@ describe('L1 — locations through OpenStreetMap', () => {
     const many = Array.from({ length: FUZZY_MAX_AREAS + 5 }, (_, i) => ({ id: 1000 + i, name: `Placename${i}` }));
     const karimnagar = { id: 1, name: 'Karimnagar' };
 
+    test('with a long list, a short place name inside a sentence is not taken ("aa raha" is not Raha)', () => {
+      const router = require('../services/agentIntentRouter');
+      const long = [...many, { id: 7, name: 'Raha' }, { id: 8, name: 'Kothrud' }];
+      const read = (message, askedKey = null) => router.readDetails({ message, fields: [], wards: long, askedKey, useAi: false });
+      return Promise.all([
+        read('bhai hamare area mein 2 din se paani nahi aa raha').then((r) => expect(r.ward).toBeNull()),
+        read('there is a pothole in Kothrud').then((r) => expect(r.ward).toMatchObject({ name: 'Kothrud' })),
+        read('Raha', '__ward').then((r) => expect(r.ward).toMatchObject({ name: 'Raha' })),
+      ]);
+    });
+
     test('a short list forgives typos, as before', () => {
       expect(findWard('shivajinagr', [{ id: 2, name: 'Shivajinagar' }])).toMatchObject({ name: 'Shivajinagar' });
       expect(closeWards('kothrood', [{ id: 5, name: 'Kothrud' }])).toEqual([{ id: 5, name: 'Kothrud' }]);
@@ -204,6 +220,8 @@ describe('L1 — locations through OpenStreetMap', () => {
       expect(_ruleSubject('spotted a pothole today')).toBe('pothole');
       expect(_ruleSubject('I noticed garbage piling up near the market yesterday')).toBe('garbage piling up near the market');
       expect(_ruleSubject('No water since Monday')).toBe('No water since Monday');
+      expect(_ruleSubject('the light outside my house is not working since 3 days')).toBe('the light outside my house is not working');
+      expect(_ruleSubject('garbage has not been collected in our lane for a week and it stinks')).toBe('garbage has not been collected in our lane');
     });
     test('an AI title with a time word is not used', () => {
       expect(acceptableTitle('Pothole spotted today')).toBe(false);
@@ -325,6 +343,29 @@ describe('L1 — locations through OpenStreetMap', () => {
         await prisma.jurisdictionMaster.deleteMany({ where: { parent_id: bulkParent.jurisdiction_id } });
         await prisma.jurisdictionMaster.delete({ where: { jurisdiction_id: bulkParent.jurisdiction_id } });
       }
+    });
+
+    test('Nominatim finds only the flyover: Photon\'s "Karve Nagar" is used, and the title names it', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      _sessions.get(id).place = null;
+      const r = await say(id, `its in karvenagar, ${CITY}`);
+      expect(r.text).toMatch(/Found it: Karve Nagar/);
+      expect(requests.some((q) => q.path === '/api')).toBe(true);
+      const card = await skipExtras(id, r);
+      const title = card.summary.find((x) => x.label.startsWith('What')).value;
+      expect(title).toMatch(/ in Karve Nagar$/);
+      expect(title).not.toMatch(/Flyover/);
+      clearSession(id);
+    });
+
+    test('only a road found: the title names the area it is in, not the road', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      await say(id, `flyover only, ${CITY}`);
+      const s = _sessions.get(id);
+      expect(s.located.areaName).toBe(TOWN);
+      clearSession(id);
     });
 
     test('an area beats a road with the same name (a flyover came first)', async () => {
