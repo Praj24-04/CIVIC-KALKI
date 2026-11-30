@@ -149,9 +149,22 @@ function toPlace(row) {
   };
 }
 
+/**
+ * The place itself, without the words around it: "its in karvenagar, pune" →
+ * "karvenagar, pune"; "near FC Road" → "FC Road". A search engine for places
+ * finds nothing for whole sentences.
+ */
+function placeQuery(text) {
+  let q = String(text || '').replace(/\[(?:User )?location:[^\]]*\]/gi, ' ').replace(/\s+/g, ' ').trim();
+  const lead = /^(?:(?:it'?s|it is|its|this is|that is|that's|thats|the (?:area|place|location|spot) is|my area is|area is|location is|i am|i'm|im|we are|located|somewhere|it happened|happening)\s+)?(?:(?:in|at|near|around|close to|next to|opposite|behind|beside|on)\s+)?(?:the\s+)?/i;
+  q = q.replace(lead, '');
+  q = q.replace(/\s+(?:area|side|locality|region)\s*[.!]*$/i, '').replace(/[.!?]+$/, '').trim();
+  return q;
+}
+
 /** Look up a place the citizen typed. Null when off, not found or unreachable. */
 async function search(text) {
-  const q = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const q = placeQuery(text).slice(0, 200);
   if (!isEnabled() || q.length < 3) return null;
   const key = `s:${q.toLowerCase()}`;
   const hit = cached(key);
@@ -275,6 +288,7 @@ module.exports = {
   ATTRIBUTION,
   // exposed for tests
   _compact: compact,
+  _placeQuery: placeQuery,
   _toPlace: toPlace,
   _clearCache: () => { cache.clear(); jurisdictionCache = { at: 0, rows: null }; nextSlot = 0; },
 };

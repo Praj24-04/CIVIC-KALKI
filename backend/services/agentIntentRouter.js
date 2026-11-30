@@ -208,12 +208,26 @@ function isJudgement(field) {
 
 // ── Reading details out of a message ─────────────────────────────────────────
 
+/**
+ * Guessing from spelling (typos, "did you mean") only works on a short list.
+ * Against thousands of place names a couple of letters off is usually another
+ * town ("karvenagar" is two letters from Karimnagar, Telangana), so a long list
+ * gets exact names only and the location lookup (services/locator.js), which
+ * also checks that the city and state agree, does the rest.
+ */
+const FUZZY_MAX_AREAS = 60;
+
 /** Find a ward the message names. Longest name first, whole words only. */
 function findWard(message, wards) {
   const n = ` ${normalize(message)} `;
   const sorted = [...wards].sort((a, b) => b.name.length - a.name.length);
   const exact = sorted.find((w) => n.includes(` ${normalize(w.name)} `));
-  if (exact) return exact;
+  if (exact) {
+    // The same name in two places (Aurangabad, Maharashtra and Bihar) is not guessed.
+    const same = wards.filter((w) => normalize(w.name) === normalize(exact.name));
+    return same.length > 1 ? null : exact;
+  }
+  if (wards.length > FUZZY_MAX_AREAS) return null;
   // The same name written with or without spaces: "shivaji nagar" = "Shivajinagar".
   const words = normalize(message).split(' ').filter(Boolean);
   for (let len = 3; len >= 1; len -= 1) {
@@ -242,6 +256,7 @@ function findWard(message, wards) {
 
 /** Areas whose names look close to what was written, for "did you mean…?". */
 function closeWards(message, wards, max = 3) {
+  if (wards.length > FUZZY_MAX_AREAS) return [];
   const words = normalize(message).split(' ').filter(Boolean);
   const scored = [];
   for (const w of wards) {
@@ -353,7 +368,7 @@ async function readDetails({ message, fields, wards, askedKey = null, history = 
 DETAILS THE ASSISTANT CAN RECORD (use these keys only):
 ${fields.map((f) => `- "${f.key}": ${f.label} (${f.type}${f.options.length ? `; must be one of: ${f.options.join(' | ')}` : ''})`).join('\n')}
 
-AREAS (use one of these names exactly, or null): ${wards.slice(0, 200).map((w) => w.name).join(', ') || '(none)'}
+AREAS (use one of these names exactly, or null): ${wards.length > FUZZY_MAX_AREAS ? '(too many to list: always null)' : wards.map((w) => w.name).join(', ') || '(none)'}
 
 ${history.length ? `EARLIER, THE CITIZEN SAID:\n${history.slice(-6).map((h) => `- ${String(h).slice(0, 400)}`).join('\n')}\n` : ''}${askedKey ? `THE ASSISTANT JUST ASKED ABOUT: "${askedKey === '__ward' ? 'the area' : askedKey}"\n` : ''}
 THE CITIZEN NOW SAYS: "${String(message).slice(0, 1500)}"
@@ -407,6 +422,7 @@ module.exports = {
   scoreServices,
   findWard,
   closeWards,
+  FUZZY_MAX_AREAS,
   findOption,
   findPlace,
   tokens,

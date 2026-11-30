@@ -9,6 +9,7 @@ const prisma = require('../db');
 const { createTestUser, cleanupAll } = require('./helpers/authHelper');
 const locator = require('../services/locator');
 const { continueFormFilling, clearSession, _sessions } = require('../services/agentFormFiller');
+const { findWard, closeWards, FUZZY_MAX_AREAS } = require('../services/agentIntentRouter');
 
 const T = Date.now();
 const COUNTRY = `Testland${T}`;
@@ -22,6 +23,7 @@ const PLACES = {
   'karve nagar': { name: 'Karve Nagar', address: { suburb: 'Karve Nagar', city: CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.49', lon: '73.82' },
   [WARD.toLowerCase()]: { name: WARD, address: { suburb: WARD, city: CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.50', lon: '73.81' },
   'same name elsewhere': { name: WARD, address: { suburb: WARD, city: OTHER_CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '19.0', lon: '72.8' },
+  'karvenagar, pune': { name: 'Karve Nagar', address: { suburb: 'Karve Nagar', city: CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.49', lon: '73.82' },
   'far away village': { name: 'Far Village', address: { village: 'Far Village', state: 'Nowhere State', country: 'Elsewhere', country_code: 'in' }, lat: '10', lon: '76' },
 };
 
@@ -136,6 +138,35 @@ describe('L1 — locations through OpenStreetMap', () => {
     });
   });
 
+  describe('spelling guesses only on a short list', () => {
+    const many = Array.from({ length: FUZZY_MAX_AREAS + 5 }, (_, i) => ({ id: 1000 + i, name: `Placename${i}` }));
+    const karimnagar = { id: 1, name: 'Karimnagar' };
+
+    test('a short list forgives typos, as before', () => {
+      expect(findWard('shivajinagr', [{ id: 2, name: 'Shivajinagar' }])).toMatchObject({ name: 'Shivajinagar' });
+      expect(closeWards('kothrood', [{ id: 5, name: 'Kothrud' }])).toEqual([{ id: 5, name: 'Kothrud' }]);
+      expect(findWard('its in karvenagar, pune', [karimnagar])).toMatchObject({ name: 'Karimnagar' });
+    });
+
+    test('a long list takes exact names only: "karvenagar" is not Karimnagar', () => {
+      expect(findWard('its in karvenagar, pune', [...many, karimnagar])).toBeNull();
+      expect(closeWards('karvenagar', [...many, karimnagar])).toEqual([]);
+      expect(findWard('it is in Karimnagar', [...many, karimnagar])).toMatchObject({ name: 'Karimnagar' });
+    });
+
+    test('a name that exists in two places is not guessed', () => {
+      const two = [{ id: 3, name: 'Aurangabad' }, { id: 4, name: 'Aurangabad' }];
+      expect(findWard('Aurangabad', two)).toBeNull();
+    });
+
+    test('only the place is searched, not the sentence around it', () => {
+      expect(locator._placeQuery('its in karvenagar, pune')).toBe('karvenagar, pune');
+      expect(locator._placeQuery('near FC Road')).toBe('FC Road');
+      expect(locator._placeQuery('The area is Kothrud.')).toBe('Kothrud');
+      expect(locator._placeQuery('it is in Shivaji nagar area')).toBe('Shivaji nagar');
+    });
+  });
+
   describe('matching', () => {
     const all = () => prisma.jurisdictionMaster.findMany({ where: { status: 'active' } });
 
@@ -212,6 +243,26 @@ describe('L1 — locations through OpenStreetMap', () => {
       expect(_sessions.get(id).ward.area).toBe(CITY);
       clearSession(id);
       await prisma.user.delete({ where: { user_id: coord.user.user_id } }).catch(() => {});
+    });
+
+    test('with thousands of areas listed, "its in karvenagar, pune" is looked up, not matched to Karimnagar', async () => {
+      const bulkParent = await prisma.jurisdictionMaster.create({ data: { name: `Bulkstate${T}`, type: 'state' } });
+      await prisma.jurisdictionMaster.createMany({ data: [
+        { name: 'Karimnagar', type: 'city', parent_id: bulkParent.jurisdiction_id },
+        ...Array.from({ length: FUZZY_MAX_AREAS + 5 }, (_, i) => ({ name: `Bulktown${T}x${i}`, type: 'town', parent_id: bulkParent.jurisdiction_id })),
+      ] });
+      try {
+        const id = sid();
+        await toAreaQuestion(id);
+        const r = await say(id, 'its in karvenagar, pune');
+        expect(r.text).toMatch(/Found it: Karve Nagar/);
+        expect(_sessions.get(id).ward.id).toBe(rows.city.jurisdiction_id);
+        expect(requests.find((q) => q.path === '/search').params.q).toBe('karvenagar, pune');
+        clearSession(id);
+      } finally {
+        await prisma.jurisdictionMaster.deleteMany({ where: { parent_id: bulkParent.jurisdiction_id } });
+        await prisma.jurisdictionMaster.delete({ where: { jurisdiction_id: bulkParent.jurisdiction_id } });
+      }
     });
 
     test('a place found on the map that no team covers is said plainly', async () => {
