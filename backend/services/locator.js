@@ -159,6 +159,8 @@ function placeQuery(text) {
   const lead = /^(?:(?:it'?s|it is|its|this is|that is|that's|thats|the (?:area|place|location|spot) is|my area is|area is|location is|i am|i'm|im|we are|located|somewhere|it happened|happening)\s+)?(?:(?:in|at|near|around|close to|next to|opposite|behind|beside|on)\s+)?(?:the\s+)?/i;
   q = q.replace(lead, '');
   q = q.replace(/\s+(?:area|side|locality|region)\s*[.!]*$/i, '').replace(/[.!?]+$/, '').trim();
+  // "bibwewadi area in pune" → "bibwewadi, pune"
+  q = q.replace(/\s+(?:area|side|locality)?\s*(?:in|at)\s+(?=\S)/i, ', ').replace(/\s+(?:area|side|locality)\s*,/i, ',').trim();
   return q;
 }
 
@@ -311,6 +313,38 @@ function namedByCitizen(text, place, rows) {
   return hits.sort((a, b) => a.name.length - b.name.length)[0];
 }
 
+/**
+ * A city (or district, state) the citizen named in so many words, found
+ * without the map: used when the map does not know their spelling of the
+ * neighbourhood. Returns { id, name, type, area, rest } with `rest` the rest of
+ * what they typed ("bibewadi"), or null when no name or an ambiguous one.
+ */
+async function cityNamedIn(text) {
+  const rows = await loadJurisdictions();
+  const query = placeQuery(text);
+  const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const parents = new Set(rows.map((r) => r.parent_id).filter(Boolean));
+  let best = null;
+  for (let len = 3; len >= 1 && !best; len -= 1) {
+    for (let i = 0; i + len <= words.length; i += 1) {
+      const key = compact(words.slice(i, i + len).join(' '));
+      if (key.length < 3) continue;
+      const exactText = words.slice(i, i + len).join(' ');
+      const hits = rows.filter((r) => r.parent_id && compact(r.name) === key
+        && (parents.has(r.jurisdiction_id) || ['city', 'town', 'district'].includes(String(r.type || '').toLowerCase())));
+      // The same name under two different states is not guessed.
+      if (new Set(hits.map((r) => r.parent_id)).size !== 1) continue;
+      // "Pune" the city over "Pune District".
+      hits.sort((a, b) => Number(b.name.toLowerCase() === exactText) - Number(a.name.toLowerCase() === exactText));
+      best = { row: hits[0], from: i, len };
+      break;
+    }
+  }
+  if (!best) return null;
+  const rest = words.filter((_, i) => i < best.from || i >= best.from + best.len).join(' ').trim();
+  return { id: best.row.jurisdiction_id, name: best.row.name, type: best.row.type, area: await areaFor(best.row.name), rest: rest || null };
+}
+
 function isWithin(rows, childId, ancestorId) {
   const byId = new Map(rows.map((r) => [r.jurisdiction_id, r]));
   for (let r = byId.get(childId), n = 0; r && n < 20; r = r.parent_id ? byId.get(r.parent_id) : null, n += 1) {
@@ -341,6 +375,7 @@ module.exports = {
   reverse,
   routeFor,
   areaFor,
+  cityNamedIn,
   matchJurisdiction,
   isEnabled,
   ATTRIBUTION,

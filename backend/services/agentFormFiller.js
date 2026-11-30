@@ -561,9 +561,18 @@ function teamFor(ward) {
  */
 async function locatePlace(session, text) {
   const place = await locator.search(text);
-  if (!place) return { place: null, route: null };
-  const route = await locator.routeFor(place, text);
-  if (!route) return { place, route: null };
+  const route = place ? await locator.routeFor(place, text) : null;
+  if (!route) {
+    // Not on the map as written (a spelling OpenStreetMap does not know, such as
+    // "bibewadi" for Bibwewadi), but the citizen named a city we have: send it
+    // there, keeping their own words as the spot.
+    const city = await locator.cityNamedIn(text);
+    if (!city) return { place, route: null };
+    session.ward = { id: city.id, name: city.name, area: city.area };
+    session.located = null;
+    if (city.rest) session.place = city.rest;
+    return { place: null, route: city, byName: true };
+  }
   session.ward = { id: route.id, name: route.name, area: route.area };
   session.located = { wardId: route.id, label: place.label, latitude: place.latitude, longitude: place.longitude };
   // The area answer is not also the exact spot: drop it, so "where exactly?" is asked.
@@ -1338,7 +1347,8 @@ async function conversationTurn(sessionId, userMessage, user, attachedFile, edit
 
   // ── Take in what this message said: answers, extra details, corrections ───
   const values = { ...read.values };
-  if (detailGiven) {
+  // An answer to "which area?" is a place, not more of the story.
+  if (detailGiven || asked === '__ward') {
     for (const f of session.service.fields) if (f.type === 'longtext') delete values[f.key];
   }
   const askedField = asked && asked !== '__ward' ? session.service.fields.find((f) => f.key === asked) : null;
@@ -1389,7 +1399,11 @@ async function conversationTurn(sessionId, userMessage, user, attachedFile, edit
   let locatedNote = '';
   if (asked === '__ward' && !session.ward && !accepted.length && !understanding.closeWards(message, wards).length) {
     // Not one of our area names: ask OpenStreetMap where it is, and who covers it.
-    const { place, route } = await locatePlace(session, message);
+    const { place, route, byName } = await locatePlace(session, message);
+    if (route && byName) {
+      const spot = session.place ? `"${session.place}"` : 'that place';
+      return nextStep(session, wards, `I could not find ${spot} on the map, so I will send it to ${teamFor(session.ward).replace(/^The /, 'the ')}, with your words as the place.`);
+    }
     if (route) {
       return nextStep(session, wards, `Found it: ${place.label} (map data ${locator.ATTRIBUTION}). ${teamFor(session.ward)} will look at it.`);
     }

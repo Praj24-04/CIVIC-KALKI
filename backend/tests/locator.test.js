@@ -325,6 +325,35 @@ describe('L1 — locations through OpenStreetMap', () => {
       expect(route.id).toBe(rows.ward.jurisdiction_id);
     });
 
+    test('an answer to "which area?" is never swallowed as extra details', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      const s = _sessions.get(id);
+      const story = s.service.roles.description;
+      const before = s.draft[story.key];
+      // Even if the reader puts the answer into the description, it is a place.
+      const router = require('../services/agentIntentRouter');
+      const spy = jest.spyOn(router, 'readDetails').mockResolvedValueOnce({ intent: 'answer', values: { [story.key]: 'Karve Nagar, the pothole is near the main road junction by the temple' }, ward: null, place: null, source: 'ai', aiUnavailable: false });
+      const r = await say(id, 'Karve Nagar');
+      spy.mockRestore();
+      expect(r.text).not.toMatch(/added that to the details/);
+      expect(r.text).toMatch(/Found it: Karve Nagar/);
+      expect(_sessions.get(id).draft[story.key]).toBe(before);
+      clearSession(id);
+    });
+
+    test('a spelling the map does not know, with a city we have: sent to that city, words kept as the spot', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      const r = await say(id, `its in bibewadi area in ${CITY}`);
+      expect(requests.find((q) => q.path === '/search').params.q).toBe(`bibewadi, ${CITY}`);
+      expect(r.text).toMatch(new RegExp(`could not find "bibewadi" on the map, so I will send it to the coordinators for ${CITY}`));
+      const s = _sessions.get(id);
+      expect(s.ward.id).toBe(rows.city.jurisdiction_id);
+      expect(s.place).toBe('bibewadi');
+      clearSession(id);
+    });
+
     test('a place found on the map that no team covers is said plainly', async () => {
       const id = sid();
       await toAreaQuestion(id);
