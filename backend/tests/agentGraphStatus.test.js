@@ -118,7 +118,7 @@ describe('G2 — status mid-conversation through the graph', () => {
     expect(r.type).toBe('question');
     expect(r.status.reference).toBe(filed.reference);
     expect(r.text).toContain(filed.reference);
-    expect(r.text).toMatch(/Back to your .* report\./);
+    expect(r.text).toMatch(/Now, back to your report\./);
     expect(r.progress).toBeTruthy();
     // The report is exactly where it was; the status question is not part of it.
     expect(_sessions.get(id).asked).toBe(askedBefore);

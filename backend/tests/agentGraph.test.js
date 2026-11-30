@@ -21,8 +21,8 @@ describe('G1 — graph wiring', () => {
     expect(engineName()).toBe('graph');
   });
 
-  test('graph is understand → (check_status | file_request) → finish', () => {
+  test('graph is understand → (check_status | escalate | file_request) → finish', () => {
     const nodes = Object.keys(_graph.getGraph().nodes).sort();
-    expect(nodes).toEqual(['__end__', '__start__', 'check_status', 'file_request', 'finish', 'understand']);
+    expect(nodes).toEqual(['__end__', '__start__', 'check_status', 'escalate', 'file_request', 'finish', 'understand']);
   });
 });

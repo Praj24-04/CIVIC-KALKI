@@ -1077,7 +1077,7 @@ async function renderCoordinatorAreaDash(container, user) {
             </div>
             <div class="ws-facts">
               ${factHtml(queue.length, 'Waiting for you')}
-              ${factHtml(count(['coordinator_approved']), 'With the director')}
+              ${factHtml(count(['coordinator_approved', 'escalated']), 'With the director')}
               ${factHtml(count(['approved']), 'Approved')}
               ${factHtml(count(['rejected']), 'Sent back')}
             </div>
@@ -1147,7 +1147,7 @@ async function renderCoordinatorGeneralDash(container, user) {
             <div class="ws-panel-head"><div><h2 id="gu-title">Records with no ward</h2><p>What has happened to the ones already reviewed.</p></div></div>
             <div class="ws-facts">
               ${factHtml(queue.length, 'Waiting for you')}
-              ${factHtml(count(['coordinator_approved']), 'With the director')}
+              ${factHtml(count(['coordinator_approved', 'escalated']), 'With the director')}
               ${factHtml(count(['approved']), 'Approved')}
               ${factHtml(count(['rejected']), 'Sent back')}
             </div>

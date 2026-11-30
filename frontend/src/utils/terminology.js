@@ -226,6 +226,7 @@ export function formatStatusLabel(status) {
     case 'draft':               return 'Draft (Unsubmitted)';
     case 'submitted':           return 'Submitted (Awaiting Review)';
     case 'coordinator_approved':return 'Verified (Pending Approval)';
+    case 'escalated':           return 'Escalated (With the Director)';
     case 'verified':            return 'Verified';
     case 'approved':            return 'Approved & Active';
     case 'rejected':            return 'Rejected';

@@ -10,7 +10,7 @@
  *   role     what the field is for; each role at most once per form
  *
  * Per module (one DashboardMaster row, widget_name 'assistant_config', like the
- * case panel's 'case_flag_config'): { ask_area, ask_spot, ask_photo }.
+ * case panel's 'case_flag_config'): { ask_area, ask_spot, ask_photo, escalate_after_days }.
  *
  * Used by the No-Code Builder and by the settings routes, so both accept and
  * refuse exactly the same things.
@@ -81,10 +81,25 @@ function withChat(options, chat) {
   return Object.keys(base).length ? base : null;
 }
 
-/** Clean module settings: missing keys mean "ask". */
+const DEFAULT_ESCALATE_AFTER_DAYS = 3;
+
+/**
+ * Clean module settings: missing keys mean "ask". escalate_after_days: how long
+ * a request waits in its status before the citizen may escalate it from the
+ * assistant (whole days, 0-365, default 3).
+ */
 function sanitizeAsks(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
-  return { ask_area: r.ask_area !== false, ask_spot: r.ask_spot !== false, ask_photo: r.ask_photo !== false };
+  const out = { ask_area: r.ask_area !== false, ask_spot: r.ask_spot !== false, ask_photo: r.ask_photo !== false };
+  // Kept only when set; readers use escalateAfterDays() for the default.
+  const days = r.escalate_after_days === '' || r.escalate_after_days === null ? NaN : Number(r.escalate_after_days);
+  if (Number.isInteger(days) && days >= 0 && days <= 365) out.escalate_after_days = days;
+  return out;
+}
+
+/** Days before a citizen may escalate from the assistant: the setting, or 3. */
+function escalateAfterDays(asks) {
+  return asks && Number.isInteger(asks.escalate_after_days) ? asks.escalate_after_days : DEFAULT_ESCALATE_AFTER_DAYS;
 }
 
 async function readAsks(client, entityTypeId) {
@@ -103,6 +118,13 @@ async function writeAsks(client, entityTypeId, raw) {
     where: { entity_type_id: Number(entityTypeId), widget_name: ASSISTANT_CONFIG_WIDGET },
     orderBy: { dashboard_id: 'desc' },
   });
+  // Saving the ask_* switches keeps an escalation wait set earlier.
+  if (asks.escalate_after_days === undefined && existing && existing.filter) {
+    try {
+      const before = sanitizeAsks(JSON.parse(existing.filter));
+      if (before.escalate_after_days !== undefined) asks.escalate_after_days = before.escalate_after_days;
+    } catch (err) { /* unreadable old settings: nothing to keep */ }
+  }
   if (existing) {
     await client.dashboardMaster.update({ where: { dashboard_id: existing.dashboard_id }, data: { filter: JSON.stringify(asks) } });
   } else {
@@ -121,6 +143,8 @@ module.exports = {
   roleErrors,
   withChat,
   sanitizeAsks,
+  escalateAfterDays,
+  DEFAULT_ESCALATE_AFTER_DAYS,
   readAsks,
   writeAsks,
 };

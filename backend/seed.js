@@ -783,6 +783,7 @@ if (require.main === module) (async () => {
     // ── 7. Case panel flag rules (configuration, per module) ──
     await seedCaseFlagConfig();
     await seedAssistantConfig();
+    console.log(`  Escalation rows: ${await seedEscalation()} added.`);
 
     await prisma.$disconnect();
   } catch (err) {
@@ -1333,4 +1334,37 @@ async function seedCaseFlagConfig() {
   console.log('  Case panel flag rules seeded.');
 }
 
-module.exports = { MODULE_DEFINITIONS, ASSISTANT_CONFIG };
+// ════════════════════════════════════════════════════════════════════════════
+//  Escalation (civic assistant slice G3): a citizen may escalate their own
+//  grievance once it has waited (assistant_config escalate_after_days, default
+//  3); the director or admin then decides. Plain WorkflowMaster rows: the
+//  assistant offers whatever move the workflow gives the citizen.
+// ════════════════════════════════════════════════════════════════════════════
+
+const ESCALATION_TRANSITIONS = {
+  Grievance: [
+    { trigger: 'submitted', action: 'escalated', stage: 'citizen' },
+    { trigger: 'escalated', action: 'approved', stage: 'director' },
+    { trigger: 'escalated', action: 'approved', stage: 'admin' },
+    { trigger: 'escalated', action: 'rejected', stage: 'director' },
+    { trigger: 'escalated', action: 'rejected', stage: 'admin' },
+  ],
+};
+
+/** Add the escalation rows a module is missing. Returns how many were added. */
+async function seedEscalation(client = prisma) {
+  let added = 0;
+  for (const [name, rows] of Object.entries(ESCALATION_TRANSITIONS)) {
+    const type = await client.entityType.findFirst({ where: { name } });
+    if (!type) continue;
+    for (const row of rows) {
+      const exists = await client.workflowMaster.findFirst({ where: { entity_type_id: type.entity_type_id, ...row } });
+      if (exists) continue;
+      await client.workflowMaster.create({ data: { entity_type_id: type.entity_type_id, ...row } });
+      added += 1;
+    }
+  }
+  return added;
+}
+
+module.exports = { MODULE_DEFINITIONS, ASSISTANT_CONFIG, ESCALATION_TRANSITIONS, seedEscalation };

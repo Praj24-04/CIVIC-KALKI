@@ -1,4 +1,4 @@
-# Civic assistant → LangGraph: plan (approved 30 Nov 2026; G1, G2 done)
+# Civic assistant → LangGraph: plan (approved 30 Nov 2026; G1, G2, G3 done)
 
 Date: 30 Nov 2026. Branch: `claude/beautiful-shannon-docbgm` (main untouched).
 
@@ -58,7 +58,7 @@ team on 30 Nov 2026, for these reasons:
 |---|---|---|
 | G1 | Add LangGraph.js; graph with `understand → file_request → finish` that wraps today's engine; `AGENT_ENGINE` switch | **Done 30 Nov.** `services/agentGraph.js`; the chat route uses the switch. `tests/agentGraph.test.js` reruns all 76 civic assistant tests through the graph: all pass. No checkpointer yet (the engine keeps its own sessions); added in G3 |
 | G2 | `check_status` node: the citizen's records, plus one record by reference ("what about PR-00012?") with its last workflow step | **Done 30 Nov.** `services/agentStatus.js` (rules, read only). A half-filled report keeps its draft and its question (or summary card) is asked again. A reference shows only to its owner or staff allowed by area rules; others get "could not find". Fixed in both engines: "update it, the area is …" at the summary card was answered with a status list. Tests: `backend/tests/agentGraphStatus.test.js` |
-| G3 | `escalate` node: offers only the transitions `WorkflowMaster` allows the owner; asks yes/no; runs through `workflowEngine`; audited | A citizen cannot escalate someone else's record (test); no metadata = "I can't escalate this" |
+| G3 | `escalate` node: offers only the transitions `WorkflowMaster` allows the owner; asks yes/no; runs through `workflowEngine`; audited | **Done 30 Nov.** `services/agentEscalate.js`; graph pauses with LangGraph `interrupt()` ("Which one?", always "Shall I escalate…? yes/no") on an in-memory checkpointer, one thread per user and chat, 30 min, deleted when the turn ends. Grievance rows `submitted→escalated` (citizen) and `escalated→approved/rejected` (director, admin) in seed.js and `npm run assistant:upgrade`. Offered after `escalate_after_days` (module assistant settings, default 3). Others' records: "could not find"; a module without the row: "cannot be escalated". Director's queue picks it up from the workflow. Tests: `backend/tests/agentEscalate.test.js` |
 | G4 | Several jobs in one message, done in order, each confirmed | "status of CK-12 and report a light" handles both |
 | G5 | Real-model run: the five conversations plus five multi-job ones, with Gemini and the self-hosted model | Results in `PLAN.md` |
 | G6 (later) | Specialist agents (e.g. a duplicate finder before filing) as subgraphs | Only if G5 shows the need |

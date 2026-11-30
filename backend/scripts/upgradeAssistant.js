@@ -11,12 +11,14 @@
  *     so settings an admin edited on the Modules page are kept;
  *   - fields that are new in seed.js (for example "Who Is Affected"), added to
  *     their subsection; existing fields and all records are left as they are;
- *   - a module's assistant_config row, only if it has none.
+ *   - a module's assistant_config row, only if it has none;
+ *   - the workflow rows that let a citizen escalate a grievance (seed.js
+ *     ESCALATION_TRANSITIONS), only those missing.
  * Running it twice changes nothing the second time.
  */
 
 const prisma = require('../db');
-const { MODULE_DEFINITIONS, ASSISTANT_CONFIG } = require('../seed');
+const { MODULE_DEFINITIONS, ASSISTANT_CONFIG, seedEscalation } = require('../seed');
 
 async function upgrade({ log = console.log } = {}) {
   const report = { descriptions: 0, chatSettings: 0, fieldsAdded: 0, configRows: 0 };
@@ -96,7 +98,9 @@ async function upgrade({ log = console.log } = {}) {
     report.configRows += 1;
   }
 
-  log(`Civic assistant settings upgraded: ${report.descriptions} description(s), ${report.chatSettings} field setting(s), ${report.fieldsAdded} new field(s), ${report.configRows} module setting row(s). Nothing was deleted.`);
+  const workflowRows = await seedEscalation(prisma);
+
+  log(`Civic assistant settings upgraded: ${report.descriptions} description(s), ${report.chatSettings} field setting(s), ${report.fieldsAdded} new field(s), ${report.configRows} module setting row(s), ${workflowRows} escalation workflow row(s). Nothing was deleted.`);
   return report;
 }
 
