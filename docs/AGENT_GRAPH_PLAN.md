@@ -1,0 +1,70 @@
+# Civic assistant → LangGraph: plan (proposed, not started)
+
+Date: 30 Nov 2026. Branch: `claude/beautiful-shannon-docbgm` (main untouched).
+
+## Goal
+
+One conversation can do several jobs in a row: "has my pothole been fixed? no?
+then escalate it — and also report a broken streetlight". Later, specialist
+agents can be added without rewriting the assistant.
+
+## Why a framework change is justified
+
+`PLAN.md` says "no change of framework". This is an exception asked for by the
+team on 30 Nov 2026, for these reasons:
+
+- Today the engine (`services/agentFormFiller.js`, 1,342 lines) is one state
+  machine for one job: filing. Status is a single canned reply; there is no
+  escalation; one request per conversation.
+- Each new job added to that file makes it harder to change safely. A graph
+  gives every job its own node, with shared state and clear edges.
+- LangGraph's `interrupt()` is a built-in "stop and ask the human" step. That is
+  exactly our rule that humans confirm consequential actions.
+
+## Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| 1 | **LangGraph.js** (`@langchain/langgraph`, Node ≥ 18) inside the existing backend, not a Python service | Same language, same process, still runs locally, no new deployment |
+| 2 | **Wrap, don't rewrite.** Today's filing engine becomes the `file_request` node unchanged | Its 7 test files and every fix since 13 Nov keep working |
+| 3 | **Rules choose first, AI second.** The router tries rules; AI is asked only when rules cannot tell. AI never runs a tool directly | Fail-closed; works with no key and with a small self-hosted model |
+| 4 | **Every write pauses for a yes.** Filing and escalating go through `interrupt()`; reads (status) do not | CLAUDE.md: humans confirm consequential actions |
+| 5 | **Writes only through `workflowEngine`.** Escalation is a workflow transition the citizen is allowed in `WorkflowMaster` metadata | Metadata-driven; no new permission code |
+| 6 | **In-memory checkpointer** (`MemorySaver`), 30-minute expiry like today's sessions | No new tables. A Postgres checkpointer would add tables, so it needs its own written case later |
+| 7 | **No new routes or pages.** Same `POST /agent/chat`, same reply shapes, behind `AGENT_ENGINE=graph` (default stays `classic`) | Instant rollback; frontend unchanged |
+| 8 | **Multi-agent comes last**, and only once one graph works | Each extra agent adds AI calls and latency |
+
+## The graph
+
+```
+ citizen message
+       │
+   [understand]  rules → AI if unsure → list of jobs, e.g. [status, escalate, file]
+       │
+   [next_job] ──── none left ───► [reply]
+       │
+ ┌─────┼──────────────┬──────────────────┐
+[check_status]   [escalate]          [file_request]   (today's engine)
+   read only    interrupt: "Escalate   interrupt: summary card
+                 #CK-12? yes/no"        "Send it?"
+       └─────────────┴──────────────────┘
+                     │
+                 back to [next_job]
+```
+
+## Slices (each ends with all tests passing)
+
+| ID | Slice | Done when |
+|---|---|---|
+| G1 | Add LangGraph.js; graph with `understand → file_request → reply` that wraps today's engine; `AGENT_ENGINE` switch | All existing agent tests pass with `AGENT_ENGINE=graph` |
+| G2 | `check_status` node: the citizen's records, plus one record by reference ("what about CK-12?") with its last workflow step | Status mid-conversation does not lose a half-filled report |
+| G3 | `escalate` node: offers only the transitions `WorkflowMaster` allows the owner; asks yes/no; runs through `workflowEngine`; audited | A citizen cannot escalate someone else's record (test); no metadata = "I can't escalate this" |
+| G4 | Several jobs in one message, done in order, each confirmed | "status of CK-12 and report a light" handles both |
+| G5 | Real-model run: the five conversations plus five multi-job ones, with Gemini and the self-hosted model | Results in `PLAN.md` |
+| G6 (later) | Specialist agents (e.g. a duplicate finder before filing) as subgraphs | Only if G5 shows the need |
+
+## Risks
+
+- **Size:** adds a dependency (`@langchain/langgraph` and `@langchain/core`). Checked with the secret scan and `npm audit` before merging.
+- **Escalation needs metadata:** if no module's workflow allows a citizen to escalate, G3 needs a metadata row. That is configuration, not code.
+- **Small models are weaker at choosing jobs:** decision 3 keeps rules in charge, so a weak model gives the rules-only result instead of a wrong action.
