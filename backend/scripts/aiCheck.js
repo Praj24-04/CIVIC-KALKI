@@ -58,7 +58,63 @@ async function listModels() {
   return models;
 }
 
+/** AI_PROVIDER=openai: check our own OpenAI-compatible server (Modal or local). */
+async function checkOpenAi() {
+  const ownKey = (process.env.AI_API_KEY || '').trim();
+  const hide = (t) => (ownKey ? scrub(t).split(ownKey).join('[key hidden]') : scrub(t));
+  const configured = aiClient.getModelName();
+  const base = aiClient.getBaseUrl();
+  console.log('CIVIC-KALKI — AI check (own model server)');
+  console.log(`Server           : ${base ? new URL(base).host : 'not set'}`);
+  console.log(`Configured model : ${configured}`);
+  console.log(`API key          : ${ownKey ? 'set (not shown)' : 'not set (fine for Ollama on this machine)'}`);
+  console.log(`Call timeout     : ${aiClient.getTimeoutMs()} ms (a cold server may need a few tries)`);
+  if (!base) {
+    console.log(`\nNOT READY: set AI_BASE_URL in backend/.env (https, or http only for localhost), ending in /v1.`);
+    process.exit(1);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), aiClient.getTimeoutMs());
+  try {
+    const res = await fetch(`${base}/models`, {
+      headers: ownKey ? { authorization: `Bearer ${ownKey}` } : {},
+      signal: controller.signal,
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`HTTP ${res.status}${res.status === 401 ? ' (AI_API_KEY is wrong or missing)' : ''}`);
+    const names = (body.data || []).map((m) => m.id).sort();
+    console.log(`\nModels on the server (${names.length}):`);
+    for (const n of names) console.log(`  ${n === configured ? '*' : ' '} ${n}`);
+    if (!names.includes(configured)) {
+      console.log(`\nNOT READY: set AI_MODEL to one of the models above.`);
+      process.exit(1);
+    }
+  } catch (err) {
+    const why = err.name === 'AbortError' ? 'it did not answer in time (a cold Modal server can take minutes; try again)' : hide(err.message);
+    console.log(`\nNOT READY: could not list models: ${why}`);
+    process.exit(1);
+  } finally {
+    clearTimeout(timer);
+  }
+
+  try {
+    const started = Date.now();
+    const result = await aiClient.getModel().generateContent('Reply with the single word: ready');
+    const text = String(result?.response?.text?.() ?? '').trim();
+    console.log(`\nTest generation  : answered in ${Date.now() - started} ms`);
+    console.log(`Model said       : ${hide(text).slice(0, 120) || '(empty answer)'}`);
+    if (!text) throw new Error('The model answered with no text.');
+  } catch (err) {
+    console.log(`\nNOT READY: the test generation failed: ${hide(err.message)}`);
+    process.exit(1);
+  }
+  console.log('\nREADY: the server answers and the configured model works.');
+  process.exit(0);
+}
+
 (async () => {
+  if (aiClient.getProvider() === 'openai') return checkOpenAi();
   const configured = aiClient.getModelName();
   console.log('CIVIC-KALKI — AI check');
   console.log(`Configured model : ${configured}${process.env.GEMINI_MODEL ? ' (from GEMINI_MODEL)' : ' (default; set GEMINI_MODEL in backend/.env to change)'}`);
