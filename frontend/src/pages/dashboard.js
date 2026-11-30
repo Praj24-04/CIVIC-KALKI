@@ -147,12 +147,15 @@ function moduleLabel(item) {
 }
 
 /** One row in a work list. `item` is an entity or a notification-feed entry. */
+/** The reference people quote, also to the civic assistant ("escalate PR-00032"). */
+const referenceOf = (id) => `PR-${String(Number(id)).padStart(5, '0')}`;
+
 function workRowHtml({ id, title, meta = [], side = '', action = 'Open' }) {
   return `
     <a class="ws-item" href="/entities/${Number(id)}">
       <span style="min-width:0;">
         <span class="ws-item-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
-        <span class="ws-item-meta">${meta.filter(Boolean).map((m) => `<span>${escapeHtml(m)}</span>`).join('')}</span>
+        <span class="ws-item-meta">${[referenceOf(id), ...meta].filter(Boolean).map((m) => `<span>${escapeHtml(m)}</span>`).join('')}</span>
       </span>
       <span class="ws-item-side">${side}<span class="ws-item-go">${escapeHtml(action)} ${ICON.arrow}</span></span>
     </a>`;

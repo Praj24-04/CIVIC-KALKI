@@ -297,6 +297,7 @@ function renderContent(container, entity, values, audit, lineage, workflowMeta, 
             <div class="flex items-center gap-2 mb-1">
               <span class="badge badge-primary font-semibold">${escapeHtml(capability.title)}</span>
               <span class="badge badge-${entity.status}">${formatStatusLabel(entity.status)}</span>
+              <span class="font-mono" style="font-size:0.85rem; font-weight:700; color:var(--text-secondary);" title="Reference number: quote it to the civic assistant, for example &quot;escalate PR-${String(entity.entity_id).padStart(5, '0')}&quot;">PR-${String(entity.entity_id).padStart(5, '0')}</span>
             </div>
             <h2 style="font-size:1.5rem; font-weight:800; color:var(--text-primary); margin:4px 0;">${escapeHtml(entity.name)}</h2>
             <div style="font-size:13px; color:var(--text-muted);">
