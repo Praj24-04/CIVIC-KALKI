@@ -197,6 +197,20 @@ describe('L1 — locations through OpenStreetMap', () => {
     });
   });
 
+  describe('titles say what is wrong, not when it was seen', () => {
+    const { _ruleSubject } = require('../services/agentFormFiller');
+    const { acceptableTitle } = require('../services/agentVoice');
+    test('rule titles drop "spotted" and time words', () => {
+      expect(_ruleSubject('spotted a pothole today')).toBe('pothole');
+      expect(_ruleSubject('I noticed garbage piling up near the market yesterday')).toBe('garbage piling up near the market');
+      expect(_ruleSubject('No water since Monday')).toBe('No water since Monday');
+    });
+    test('an AI title with a time word is not used', () => {
+      expect(acceptableTitle('Pothole spotted today')).toBe(false);
+      expect(acceptableTitle('Pothole on the main road')).toBe(true);
+    });
+  });
+
   describe('AI spelling stays off when it should', () => {
     const { suggestSpelling } = require('../services/placeSpelling');
     test('no AI key: no suggestion, no call', async () => {
@@ -418,6 +432,23 @@ describe('L1 — locations through OpenStreetMap', () => {
         expect(s.ward.id).toBe(rows.city.jurisdiction_id);
         expect(s.located.label).toBe(`Bibwewadi, ${CITY}, ${STATE}`);
         expect(r.text).toMatch(/^Thanks\./);
+        clearSession(id);
+      });
+
+      test('the title names the neighbourhood, and the spot drops "its"', async () => {
+        const id = sid();
+        await toAreaQuestion(id);
+        _sessions.get(id).place = null;
+        await say(id, `bibewadi, ${CITY}`);
+        let r = await say(id, 'yes');
+        expect(_sessions.get(id).asked).toBe('__place');
+        r = await say(id, 'its near vit college');
+        expect(_sessions.get(id).place).toBe('near vit college');
+        r = await skipExtras(id, r);
+        expect(r.type).toBe('confirm');
+        const title = r.summary.find((x) => x.label.startsWith('What')).value;
+        expect(title).toMatch(/ in Bibwewadi$/);
+        expect(title).not.toContain(CITY);
         clearSession(id);
       });
 

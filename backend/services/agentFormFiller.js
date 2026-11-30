@@ -489,10 +489,13 @@ const TITLE_PREAMBLES = [
   /^(?:regarding|about|on|for|of|against|related to|concerning|with)\s+/i,
   /^(?:there'?s|there is|there are|there has been)\s+/i,
   /^that\s+/i,
+  // "spotted a pothole today": when it was seen is not what is wrong.
+  /^(?:i|we)?\s*(?:have\s+|just\s+)?(?:spotted|noticed|saw|seen|found|observed)\s+/i,
 ];
 // Only once an opening was removed: "a complaint about the drain" -> "drain…",
 // but "The drain on our road is blocked" keeps its own first word.
 const LEADING_ARTICLE = /^(?:an?|the|some)\s+/i;
+const TITLE_TIME_WORDS = /\s+(?:today|yesterday|tonight|last night|this (?:morning|afternoon|evening)|just now|recently)$/i;
 
 /** The subject of the request, in the resident's words, without the openings. */
 function ruleSubject(source) {
@@ -504,6 +507,8 @@ function ruleSubject(source) {
     if (t === before) break;
   }
   if (t !== original) t = t.replace(LEADING_ARTICLE, '').trim();
+  // The date is its own field; it does not belong in the title.
+  t = t.replace(TITLE_TIME_WORDS, '').trim();
   // A long first sentence: its first clause is usually the problem itself.
   const clause = t.split(/[,;]| - /)[0].trim();
   if (clause !== t && clause.split(/\s+/).length >= 3) t = clause;
@@ -530,7 +535,10 @@ function titleFrom(session) {
   let subject = ai || ruleSubject(source);
   if (subject.length < 3) subject = session.service.label;
   subject = subject.charAt(0).toUpperCase() + subject.slice(1);
-  const ward = session.ward && session.ward.name;
+  // The most specific place known: the neighbourhood found on the map
+  // ("Bibwewadi"), not only the jurisdiction that handles it ("Pune").
+  const located = locatedFor(session);
+  const ward = (located && String(located.label).split(',')[0].trim()) || (session.ward && session.ward.name);
   const suffix = ward && !subject.toLowerCase().includes(ward.toLowerCase()) ? ` in ${ward}` : '';
   const room = 80 - suffix.length;
   if (subject.length > room) subject = `${subject.slice(0, room - 1).trim()}…`;
@@ -1312,7 +1320,8 @@ async function conversationTurn(sessionId, userMessage, user, attachedFile, edit
       if (understanding.tokens(message).length) {
         const ward = understanding.findWard(message, wards);
         if (ward && (!session.ward || ward.id !== session.ward.id)) session.ward = ward;
-        session.place = message.slice(0, 120);
+        // "its near vit college" → "near vit college"
+        session.place = message.replace(/^(?:it'?s|it is|its|this is|that is)\s+/i, '').slice(0, 120);
         return nextStep(session, wards, 'Thanks.');
       }
     } else if (SKIP.test(n)) {

@@ -108,6 +108,7 @@ function withinBudget(promise, ms) {
 
 // ── Titles ───────────────────────────────────────────────────────────────────
 
+const TITLE_TIME = /\b(today|yesterday|tonight|this (morning|afternoon|evening)|last night|just now|recently|spotted|noticed|observed|seen)\b/i;
 const TITLE_PROMISES = /\b(will be (fixed|resolved|repaired|sorted|cleaned|done|handled)|to be (fixed|resolved|repaired|done)|guarantee\w*|promise\w*|within|asap|immediately|right away|priority|urgent(ly)?)\b/i;
 
 /**
@@ -123,6 +124,8 @@ function acceptableTitle(text, { knownText = '', citizenSaid = '', personNames =
   if (/[?!*_#`<>[\]{}\n]/.test(t)) return false;
   // A title may say "for 2 days" (a fact the resident gave); only outcome promises are refused.
   if (SYSTEM_WORDS.test(t) || TITLE_PROMISES.test(t)) return false;
+  // When it was seen is its own field ("Date of incident"), not part of the problem.
+  if (TITLE_TIME.test(t)) return false;
   // About the problem, not about the act of complaining.
   if (/^(i|i'm|im|my|we|please|complaint|request|report(ing)?|regarding|about)\b/i.test(t)) return false;
   const lower = t.toLowerCase();
@@ -157,6 +160,7 @@ Rules:
 - 3 to 8 words, a plain noun phrase naming the actual problem (for example "Overflowing garbage bins on main road", "Broken streetlight near bus stop").
 - Describe the problem itself, never the act of complaining: no "I want to", "complaint regarding", "request for".
 - Use only what the resident said. Do not add places, numbers, causes, people or how serious it is.
+- No dates or times and no "spotted" or "noticed": when it was seen is recorded separately. Leave the place out too; it is added after the title.
 - No personal names, no question, no punctuation at the end, no markdown.
 Return JSON only: {"title": "..."}`;
   const knownText = [citizenSaid, factLines].join('\n');
