@@ -27,6 +27,7 @@ const understanding = require('./agentIntentRouter');
 const voice = require('./agentVoice');
 const aiClient = require('./aiClient');
 const language = require('./agentLanguage');
+const locator = require('./locator');
 const { validateWorkflowTransition, executeWorkflowTransition } = require('./workflowEngine');
 const { firstWorkflowStatus } = require('./ruleEngine');
 
@@ -540,11 +541,42 @@ function titleIsAi(session) {
   return Boolean(session.aiTitle && session.aiTitleFor === titleSource(session));
 }
 
+/** The OpenStreetMap result behind the current area, if the area came from one. */
+function locatedFor(session) {
+  const l = session.located;
+  return l && session.ward && l.wardId === session.ward.id ? l : null;
+}
+
+/** Who a record in this area goes to, in plain words. */
+function teamFor(ward) {
+  if (!ward) return 'A coordinator';
+  const area = ward.area === undefined ? ward.name : ward.area;
+  return area ? `The ${area} area team` : `The coordinators for ${ward.name}`;
+}
+
+/**
+ * A place that is not one of our area names: look it up on OpenStreetMap and
+ * find the jurisdiction that covers it. Sets the area when one does.
+ * @returns {{ place: object|null, route: object|null }}
+ */
+async function locatePlace(session, text) {
+  const place = await locator.search(text);
+  if (!place) return { place: null, route: null };
+  const route = await locator.routeFor(place);
+  if (!route) return { place, route: null };
+  session.ward = { id: route.id, name: route.name, area: route.area };
+  session.located = { wardId: route.id, label: place.label, latitude: place.latitude, longitude: place.longitude };
+  return { place, route };
+}
+
 function summaryOf(session) {
   const rows = [{ label: titleIsAi(session) ? 'What (title worded by AI)' : 'What', value: titleFrom(session) }];
-  const where = [session.ward?.name, session.place].filter(Boolean).join(', ');
-  if (where) rows.push({ label: 'Where', value: where });
+  const located = locatedFor(session);
+  const where = [located ? located.label : session.ward?.name, session.place].filter(Boolean).join(', ');
+  if (where) rows.push({ label: located ? `Where (map data ${locator.ATTRIBUTION})` : 'Where', value: where });
+  if (located) rows.push({ label: 'Goes to', value: teamFor(session.ward) });
   if (session.coords) rows.push({ label: 'Map pin', value: 'Your shared location' });
+  else if (located && located.latitude !== null) rows.push({ label: 'Map pin', value: 'Approximate, from OpenStreetMap' });
   for (const f of session.service.fields) {
     if (session.draft[f.key] === undefined) continue;
     const label = session.service.roles.personName && f.key === session.service.roles.personName.key ? 'Your name' : f.plain.charAt(0).toUpperCase() + f.plain.slice(1);
@@ -563,7 +595,9 @@ function editableOf(session, wards) {
   const out = [{ key: '__title', label: 'Title', value: titleFrom(session), type: 'text', max: 80, optional: false }];
   if (session.service.asks.area || session.ward) {
     const names = wards.map((w) => w.name);
-    out.push({ key: '__ward', label: 'Area', value: session.ward ? session.ward.name : '', type: names.length && names.length <= 60 ? 'choice' : 'text', options: names.length <= 60 ? names : [], optional: !session.service.asks.area });
+    // Any place can be typed when the current one came from OpenStreetMap or the list is long.
+    const asChoice = names.length && names.length <= 60 && (!session.ward || names.includes(session.ward.name));
+    out.push({ key: '__ward', label: 'Area', value: session.ward ? session.ward.name : '', type: asChoice ? 'choice' : 'text', options: asChoice ? names : [], optional: !session.service.asks.area });
   }
   if (session.service.asks.spot || session.place) out.push({ key: '__place', label: 'Exact spot', value: session.place || '', type: 'text', max: 120, optional: true });
   const personKey = session.service.roles.personName && session.service.roles.personName.key;
@@ -590,7 +624,7 @@ const MAX_EDITS = 40;
  * as an answer in the chat. Returns the problems found (nothing is applied for a
  * value that does not pass).
  */
-function applyEdits(session, edits, wards) {
+async function applyEdits(session, edits, wards) {
   const problems = [];
   const changed = [];
   const entries = Object.entries(edits || {}).slice(0, MAX_EDITS);
@@ -605,9 +639,16 @@ function applyEdits(session, edits, wards) {
         else if (session.ward) { session.ward = null; changed.push('area'); }
         continue;
       }
+      if (session.ward && understanding.normalize(raw) === understanding.normalize(session.ward.name)) continue;
       const w = understanding.findWard(raw, wards);
-      if (!w) { problems.push(`I could not find the area "${raw.slice(0, 40)}".`); continue; }
-      if (!session.ward || session.ward.id !== w.id) { session.ward = w; changed.push('area'); }
+      if (w) {
+        if (!session.ward || session.ward.id !== w.id) { session.ward = w; changed.push('area'); }
+        continue;
+      }
+      const before = session.ward ? session.ward.id : null;
+      const { route } = await locatePlace(session, raw);
+      if (!route) { problems.push(`I could not find the area "${raw.slice(0, 40)}".`); continue; }
+      if (before !== route.id) changed.push('area');
     } else if (key === '__place') {
       const v = raw.slice(0, 120) || null;
       if ((session.place || null) !== v) { session.place = v; changed.push('exact spot'); }
@@ -686,7 +727,9 @@ async function fileRequest(session, user, sessionId) {
     if (!ward) throw Object.assign(new Error('That area is not available.'), { statusCode: 400 });
   }
   // No area: the record has none, which puts it in the general coordinator's queue.
-  const area = ward ? ward.name : null;
+  // An area found through OpenStreetMap carries its own routing (locator.routeFor).
+  const area = ward ? (session.ward.area === undefined ? ward.name : session.ward.area) : null;
+  const located = locatedFor(session);
 
   // 3. The workflow must let this person send their own draft.
   const firstStatus = await firstWorkflowStatus(prisma, svc.id);
@@ -708,9 +751,9 @@ async function fileRequest(session, user, sessionId) {
         jurisdiction_id: ward ? ward.jurisdiction_id : null,
         name: session.confirmedTitle || titleFrom(session),
         area,
-        location: session.place || null,
-        latitude: session.coords?.latitude ?? null,
-        longitude: session.coords?.longitude ?? null,
+        location: [located ? located.label : null, session.place].filter(Boolean).join(', ') || null,
+        latitude: session.coords?.latitude ?? located?.latitude ?? null,
+        longitude: session.coords?.longitude ?? located?.longitude ?? null,
         status: 'draft',
       },
     });
@@ -759,7 +802,7 @@ async function fileRequest(session, user, sessionId) {
   const next = await prisma.workflowMaster.findMany({ where: { entity_type_id: svc.id, trigger: firstStatus }, select: { stage: true } });
   const stages = new Set(next.map((n) => n.stage));
   let who = 'A reviewer';
-  if (stages.has('coordinator_area') && ward) who = `The ${ward.name} area coordinator`;
+  if (stages.has('coordinator_area') && area) who = `The ${area} area coordinator`;
   else if (stages.has('coordinator_general')) who = 'A coordinator';
   else if (stages.has('director')) who = 'The director';
 
@@ -1059,7 +1102,7 @@ async function conversationTurn(sessionId, userMessage, user, attachedFile, edit
     if (!session.service || session.phase !== 'confirming') {
       return { type: 'guidance', text: 'There is nothing to edit yet. Tell me what is going on and I will put it together for you.' };
     }
-    const { problems, changed } = applyEdits(session, edits, wards);
+    const { problems, changed } = await applyEdits(session, edits, wards);
     let lead = 'Nothing was changed. Here is what I will send:';
     if (problems.length) lead = `I could not change everything: ${problems.join(' ')} Here is what I will send:`;
     else if (changed.length) lead = `Updated: ${changed.join(', ')}. Here is what I will send:`;
@@ -1067,6 +1110,16 @@ async function conversationTurn(sessionId, userMessage, user, attachedFile, edit
   }
   // The phone's position names an area we cover: offer it when asking where.
   if (device && device.text && !session.declinedNearWard) session.nearWard = understanding.findWard(device.text, wards) || session.nearWard || null;
+  // No area name in what the phone sent: ask OpenStreetMap where the position is, once.
+  if (device && device.latitude !== null && !session.nearWard && !session.declinedNearWard && !session.reverseTried && session.service && !session.ward) {
+    session.reverseTried = true;
+    const place = await locator.reverse(device.latitude, device.longitude);
+    const route = place ? await locator.routeFor(place) : null;
+    if (route) {
+      session.nearWard = { id: route.id, name: route.name, area: route.area };
+      session.nearLocated = { wardId: route.id, label: place.label, latitude: place.latitude, longitude: place.longitude };
+    }
+  }
   if (!catalog.length) {
     return { type: 'guidance', text: 'There is nothing you can file from here with your account. You can still browse records from the menu.' };
   }
@@ -1324,6 +1377,23 @@ async function conversationTurn(sessionId, userMessage, user, attachedFile, edit
     };
   }
   if (asked === '__ward' && !session.ward && !accepted.length) {
+    // The area the phone's position suggested, picked from its chip.
+    if (session.nearWard && understanding.normalize(message) === understanding.normalize(session.nearWard.name)) {
+      session.ward = session.nearWard;
+      if (session.nearLocated && session.nearLocated.wardId === session.ward.id) session.located = session.nearLocated;
+      return nextStep(session, wards, 'Thanks.');
+    }
+  }
+  let locatedNote = '';
+  if (asked === '__ward' && !session.ward && !accepted.length && !understanding.closeWards(message, wards).length) {
+    // Not one of our area names: ask OpenStreetMap where it is, and who covers it.
+    const { place, route } = await locatePlace(session, message);
+    if (route) {
+      return nextStep(session, wards, `Found it: ${place.label} (map data ${locator.ATTRIBUTION}). ${teamFor(session.ward)} will look at it.`);
+    }
+    if (place) locatedNote = `I found ${place.label} on the map, but no team covers it in this system yet.`;
+  }
+  if (asked === '__ward' && !session.ward && !accepted.length) {
     // A near miss ("kothrood"): ask about the closest names only.
     const close = understanding.closeWards(message, wards);
     if (close.length) {
@@ -1336,7 +1406,8 @@ async function conversationTurn(sessionId, userMessage, user, attachedFile, edit
     }
     const names = wards.slice(0, 8).map((w) => w.name);
     const list = wards.length <= 8 ? ` The areas I can file under are ${listOf(names)}. Which is it in, or closest to?` : ' Could you give the name of the ward or a well-known area nearby?';
-    return { type: 'question', text: `I could not find "${message.slice(0, 40)}" among the areas we cover.${list}`, invalid: '__ward', options: quickReplies(wards.map((w) => w.name)) };
+    const notFound = locatedNote || `I could not find "${message.slice(0, 40)}" among the areas we cover.`;
+    return { type: 'question', text: `${notFound}${list}`, invalid: '__ward', options: quickReplies(wards.map((w) => w.name)) };
   }
 
   // Say what changed, when something already given was changed.

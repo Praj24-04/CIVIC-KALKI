@@ -1,0 +1,253 @@
+/**
+ * L1 — any place, understood through OpenStreetMap (Nominatim), then routed to
+ * the jurisdiction that covers it. A local HTTP server stands in for Nominatim;
+ * the engine and the database are real (rules only, no AI key).
+ */
+
+const http = require('http');
+const prisma = require('../db');
+const { createTestUser, cleanupAll } = require('./helpers/authHelper');
+const locator = require('../services/locator');
+const { continueFormFilling, clearSession, _sessions } = require('../services/agentFormFiller');
+
+const T = Date.now();
+const COUNTRY = `Testland${T}`;
+const STATE = `Teststate${T}`;
+const CITY = `Testcity${T}`;
+const WARD = `Testward${T}`;
+const OTHER_CITY = `Othercity${T}`;
+
+// What the stand-in Nominatim knows: query text → address.
+const PLACES = {
+  'karve nagar': { name: 'Karve Nagar', address: { suburb: 'Karve Nagar', city: CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.49', lon: '73.82' },
+  [WARD.toLowerCase()]: { name: WARD, address: { suburb: WARD, city: CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.50', lon: '73.81' },
+  'same name elsewhere': { name: WARD, address: { suburb: WARD, city: OTHER_CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '19.0', lon: '72.8' },
+  'far away village': { name: 'Far Village', address: { village: 'Far Village', state: 'Nowhere State', country: 'Elsewhere', country_code: 'in' }, lat: '10', lon: '76' },
+};
+
+let server;
+let requests = [];
+let down = false;
+
+function start() {
+  return new Promise((resolve) => {
+    server = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://x');
+      requests.push({ path: url.pathname, params: Object.fromEntries(url.searchParams), headers: req.headers });
+      if (down) { res.writeHead(503); res.end(); return; }
+      res.setHeader('content-type', 'application/json');
+      if (url.pathname === '/search') {
+        const hit = PLACES[String(url.searchParams.get('q') || '').toLowerCase()];
+        res.end(JSON.stringify(hit ? [hit] : []));
+      } else if (url.pathname === '/reverse') {
+        res.end(JSON.stringify(PLACES['karve nagar']));
+      } else { res.writeHead(404); res.end('{}'); }
+    });
+    server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`));
+  });
+}
+
+describe('L1 — locations through OpenStreetMap', () => {
+  const ENV = ['GEOCODER', 'GEOCODER_URL', 'GEOCODER_TIMEOUT_MS', 'GEOCODER_COUNTRIES', 'GEMINI_API_KEY'];
+  const saved = {};
+  let url, citizen, citizenUser, rows, seq = 0;
+  const sid = () => `locator-${T}-${seq += 1}`;
+  const say = (id, text) => continueFormFilling(id, text, citizenUser);
+  const isOptionalAsk = (id) => {
+    const s = _sessions.get(id);
+    if (!s || !s.asked) return false;
+    if (['__place', '__photo'].includes(s.asked)) return true;
+    const f = s.service && s.service.fields.find((x) => x.key === s.asked);
+    return Boolean(f && !f.mandatory && f.chatAsk);
+  };
+  const skipExtras = async (id, r) => { let out = r; while (out.type === 'question' && isOptionalAsk(id)) out = await say(id, 'skip'); return out; };
+  /** A pothole report up to the area question. */
+  const toAreaQuestion = async (id) => {
+    await say(id, "There's a pothole outside my building");
+    await say(id, 'infrastructure');
+    const r = await say(id, 'severe');
+    expect(_sessions.get(id).asked).toBe('__ward');
+    return r;
+  };
+
+  beforeAll(async () => {
+    for (const k of ENV) saved[k] = process.env[k];
+    url = await start();
+    citizen = await createTestUser({ role: 'citizen' });
+    citizenUser = { user_id: citizen.user.user_id, role: 'citizen', name: citizen.user.name };
+    const country = await prisma.jurisdictionMaster.create({ data: { name: COUNTRY, type: 'country' } });
+    const state = await prisma.jurisdictionMaster.create({ data: { name: STATE, type: 'state', parent_id: country.jurisdiction_id } });
+    const city = await prisma.jurisdictionMaster.create({ data: { name: CITY, type: 'city', parent_id: state.jurisdiction_id } });
+    const ward = await prisma.jurisdictionMaster.create({ data: { name: WARD, type: 'ward', parent_id: city.jurisdiction_id } });
+    rows = { country, state, city, ward };
+  });
+
+  beforeEach(() => {
+    locator._clearCache();
+    requests = [];
+    down = false;
+    delete process.env.GEMINI_API_KEY;
+    process.env.GEOCODER = 'nominatim';
+    process.env.GEOCODER_URL = url;
+    process.env.GEOCODER_TIMEOUT_MS = '3000';
+    delete process.env.GEOCODER_COUNTRIES;
+  });
+
+  afterAll(async () => {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    await new Promise((r) => server.close(r));
+    const ids = [rows.ward, rows.city, rows.state, rows.country].map((r) => r.jurisdiction_id);
+    await prisma.parameterValue.deleteMany({ where: { entity: { owner_user_id: citizen.user.user_id } } });
+    await prisma.entity.updateMany({ where: { jurisdiction_id: { in: ids } }, data: { jurisdiction_id: null } });
+    await cleanupAll();
+    for (const id of ids) await prisma.jurisdictionMaster.delete({ where: { jurisdiction_id: id } });
+    await prisma.$disconnect();
+  });
+
+  describe('lookup', () => {
+    test('searches India only, sends just the place text, identifies itself, and caches', async () => {
+      const a = await locator.search('Karve Nagar');
+      expect(a.label).toBe(`Karve Nagar, ${CITY}, ${STATE}`);
+      expect(a.latitude).toBeCloseTo(18.49);
+      await locator.search('karve nagar');
+      expect(requests).toHaveLength(1); // second answer from the cache
+      expect(requests[0].params).toEqual({ q: 'Karve Nagar', format: 'jsonv2', addressdetails: '1', limit: '1', countrycodes: 'in' });
+      expect(requests[0].headers['user-agent']).toMatch(/CIVIC-KALKI/);
+    });
+
+    test('at most one request per second', async () => {
+      const started = Date.now();
+      await locator.search('Karve Nagar');
+      await locator.search('far away village');
+      expect(requests).toHaveLength(2);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(1000);
+    });
+
+    test('service down or switched off: null, and a failure is not cached', async () => {
+      down = true;
+      expect(await locator.search('Karve Nagar')).toBeNull();
+      down = false;
+      locator._clearCache(); // only to skip the one-second wait
+      expect(await locator.search('Karve Nagar')).not.toBeNull();
+      process.env.GEOCODER = 'off';
+      requests = [];
+      expect(await locator.search('somewhere new')).toBeNull();
+      expect(requests).toHaveLength(0);
+    });
+  });
+
+  describe('matching', () => {
+    const all = () => prisma.jurisdictionMaster.findMany({ where: { status: 'active' } });
+
+    test('a covered ward wins when its ancestors agree', async () => {
+      const m = locator.matchJurisdiction({ parts: [WARD, CITY, STATE, COUNTRY] }, await all());
+      expect(m.id).toBe(rows.ward.jurisdiction_id);
+    });
+
+    test('an unknown neighbourhood goes to its city', async () => {
+      const m = locator.matchJurisdiction({ parts: ['Karve Nagar', CITY, STATE, COUNTRY] }, await all());
+      expect(m.id).toBe(rows.city.jurisdiction_id);
+    });
+
+    test('the same ward name in another city does not land in ours', async () => {
+      const m = locator.matchJurisdiction({ parts: [WARD, OTHER_CITY, STATE, COUNTRY] }, await all());
+      expect(m.id).toBe(rows.state.jurisdiction_id);
+    });
+
+    test('nothing in common: no match', async () => {
+      expect(locator.matchJurisdiction({ parts: ['Far Village', 'Nowhere State', 'Elsewhere'] }, await all())).toBeNull();
+    });
+  });
+
+  describe('in the conversation', () => {
+    test('a neighbourhood we do not list is found, routed to its city, and filed with the place and map point', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      let r = await say(id, 'Karve Nagar');
+      expect(r.text).toMatch(new RegExp(`Found it: Karve Nagar, ${CITY}, ${STATE}`));
+      expect(r.text).toMatch(/OpenStreetMap contributors/);
+      expect(r.text).toMatch(new RegExp(`coordinators for ${CITY}`));
+      r = await skipExtras(id, r);
+      expect(r.type).toBe('confirm');
+      const where = r.summary.find((x) => x.label.startsWith('Where'));
+      expect(where.label).toMatch(/OpenStreetMap contributors/);
+      expect(where.value).toContain('Karve Nagar');
+      expect(r.summary.find((x) => x.label === 'Goes to').value).toBe(`The coordinators for ${CITY}`);
+
+      const sent = await say(id, 'yes');
+      expect(sent.type).toBe('submitted');
+      const e = await prisma.entity.findUnique({ where: { entity_id: sent.entity_id } });
+      expect(e.jurisdiction_id).toBe(rows.city.jurisdiction_id);
+      expect(e.area).toBeNull(); // no area team for the city: general coordinator's queue
+      expect(e.location).toContain('Karve Nagar');
+      expect(e.latitude).toBeCloseTo(18.49);
+    });
+
+    test('a city with its own area coordinator keeps the city as the area', async () => {
+      const coord = await createTestUser({ role: 'coordinator_area', assignedArea: CITY });
+      const id = sid();
+      await toAreaQuestion(id);
+      const r = await say(id, 'Karve Nagar');
+      expect(r.text).toMatch(new RegExp(`The ${CITY} area team`));
+      expect(_sessions.get(id).ward.area).toBe(CITY);
+      clearSession(id);
+      await prisma.user.delete({ where: { user_id: coord.user.user_id } }).catch(() => {});
+    });
+
+    test('a place found on the map that no team covers is said plainly', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      const r = await say(id, 'far away village');
+      expect(r.type).toBe('question');
+      expect(r.text).toMatch(/I found Far Village.*no team covers it/);
+      expect(_sessions.get(id).ward).toBeNull();
+      clearSession(id);
+    });
+
+    test('a place OpenStreetMap does not know: the old answer', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      const r = await say(id, 'qwzx plorb');
+      expect(r.text).toMatch(/could not find "qwzx plorb"/);
+      clearSession(id);
+    });
+
+    test('a listed area name needs no lookup', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      requests = [];
+      await say(id, WARD);
+      expect(_sessions.get(id).ward.id).toBe(rows.ward.jurisdiction_id);
+      expect(requests).toHaveLength(0);
+      clearSession(id);
+    });
+
+    test('on the summary card, the area can be changed to any place', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      let r = await skipExtras(id, await say(id, WARD));
+      expect(r.type).toBe('confirm');
+      r = await continueFormFilling(id, 'Edited the details', citizenUser, [], null, { edits: { __ward: 'Karve Nagar' } });
+      expect(r.type).toBe('confirm');
+      expect(r.lead).toMatch(/Updated: area/);
+      expect(_sessions.get(id).ward.id).toBe(rows.city.jurisdiction_id);
+      const areaEdit = r.editable.find((x) => x.key === '__ward');
+      expect(areaEdit.type).toBe('text');
+      clearSession(id);
+    });
+
+    test('the phone\'s position is turned into an area to offer', async () => {
+      const id = sid();
+      await say(id, "There's a pothole outside my building");
+      await say(id, 'infrastructure');
+      const r = await say(id, '[User location: Some Road, Karve Nagar (18.4900°N, 73.8200°E)] severe');
+      expect(_sessions.get(id).asked).toBe('__ward');
+      expect(r.text).toMatch(new RegExp(`You seem to be in ${CITY}`));
+      expect(requests.some((q) => q.path === '/reverse')).toBe(true);
+      const next = await say(id, CITY);
+      expect(_sessions.get(id).ward.id).toBe(rows.city.jurisdiction_id);
+      expect(next.type).toBe('question');
+      clearSession(id);
+    });
+  });
+});

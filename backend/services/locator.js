@@ -1,0 +1,269 @@
+/**
+ * CIVIC-KALKI — where is this? (location slice L1)
+ *
+ * Two separate jobs:
+ *   1. Understand the place. Any place the citizen names ("Karvenagar, Pune",
+ *      "near FC Road") is looked up on OpenStreetMap (Nominatim). A phone's
+ *      position is turned into an address the same way. No list of places
+ *      is needed in our database.
+ *   2. Decide who handles it. The address OpenStreetMap returns (suburb, city,
+ *      district, state) is matched against our jurisdictions, most specific
+ *      first: a covered ward, else its city, else its state. Ancestors must
+ *      agree, so "Shivaji Nagar" in another city does not land in Pune's ward.
+ *
+ * Deterministic, not AI. Fail-closed: no answer, a timeout or the service
+ * switched off returns null, and the assistant uses its own area list as before.
+ * Only the place text (or the coordinates) is sent; never a name or phone.
+ *
+ * Nominatim's usage policy: at most one request per second, an identifying
+ * User-Agent, results cached. All three are done here. Map data © OpenStreetMap
+ * contributors (ODbL); the assistant shows that wherever a result is used.
+ *
+ * Configuration (backend/.env):
+ *   GEOCODER            "nominatim" (default) or "off". Default "off" when
+ *                       NODE_ENV=test, so tests never reach the internet.
+ *   GEOCODER_URL        default https://nominatim.openstreetmap.org
+ *                       (a self-hosted Nominatim works too)
+ *   GEOCODER_COUNTRIES  ISO codes to search in, default "in"
+ *   GEOCODER_TIMEOUT_MS default 3000
+ *   GEOCODER_USER_AGENT default "CIVIC-KALKI civic assistant"; add your own
+ *                       contact for a public deployment
+ */
+
+const prisma = require('../db');
+
+const DEFAULT_URL = 'https://nominatim.openstreetmap.org';
+const MIN_GAP_MS = 1100; // Nominatim: at most one request per second
+const CACHE_MAX = 1000;
+const HIT_TTL_MS = 24 * 60 * 60 * 1000;
+const MISS_TTL_MS = 60 * 60 * 1000;
+const ATTRIBUTION = '© OpenStreetMap contributors';
+
+function provider() {
+  const raw = String(process.env.GEOCODER || '').trim().toLowerCase();
+  if (raw) return raw === 'off' ? 'off' : 'nominatim';
+  return process.env.NODE_ENV === 'test' ? 'off' : 'nominatim';
+}
+
+function isEnabled() {
+  return provider() !== 'off';
+}
+
+function baseUrl() {
+  return String(process.env.GEOCODER_URL || DEFAULT_URL).trim().replace(/\/+$/, '');
+}
+
+function timeoutMs() {
+  const n = Number(process.env.GEOCODER_TIMEOUT_MS);
+  return Number.isFinite(n) && n > 0 ? n : 3000;
+}
+
+function countries() {
+  return String(process.env.GEOCODER_COUNTRIES || 'in').trim().toLowerCase();
+}
+
+function userAgent() {
+  return String(process.env.GEOCODER_USER_AGENT || 'CIVIC-KALKI civic assistant').trim();
+}
+
+// ── Cache and rate limit ────────────────────────────────────────────────────
+
+const cache = new Map();
+
+function cached(key) {
+  const hit = cache.get(key);
+  if (!hit) return undefined;
+  if (hit.expires < Date.now()) { cache.delete(key); return undefined; }
+  return hit.value;
+}
+
+function remember(key, value) {
+  if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
+  cache.set(key, { value, expires: Date.now() + (value ? HIT_TTL_MS : MISS_TTL_MS) });
+}
+
+let nextSlot = 0;
+
+/** Wait for this process's next request slot; false if that would take longer than the budget. */
+async function takeSlot(budgetMs) {
+  const now = Date.now();
+  const wait = Math.max(0, nextSlot - now);
+  if (wait > budgetMs) return false;
+  nextSlot = now + wait + MIN_GAP_MS;
+  if (wait) await new Promise((r) => setTimeout(r, wait));
+  return true;
+}
+
+async function fetchJson(path, params) {
+  const budget = timeoutMs();
+  const started = Date.now();
+  if (!(await takeSlot(budget))) return null;
+  const url = `${baseUrl()}${path}?${new URLSearchParams(params)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(1, budget - (Date.now() - started)));
+  try {
+    const res = await fetch(url, {
+      headers: { 'user-agent': userAgent(), 'accept-language': 'en', accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      console.warn(`[LOCATOR] OpenStreetMap answered HTTP ${res.status}`);
+      return null;
+    }
+    return await res.json();
+  } catch (err) {
+    console.warn('[LOCATOR] OpenStreetMap lookup failed:', err && err.name === 'AbortError' ? 'timed out' : String(err && err.message ? err.message : err));
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ── 1. Understand the place ─────────────────────────────────────────────────
+
+// Address parts, most specific first, as Nominatim names them.
+const PART_ORDER = ['neighbourhood', 'suburb', 'quarter', 'city_district', 'village', 'town', 'city',
+  'municipality', 'county', 'state_district', 'state', 'country'];
+
+/** Nominatim result → { label, latitude, longitude, parts: [most specific … country] } */
+function toPlace(row) {
+  if (!row || !row.address) return null;
+  const parts = [];
+  if (row.name) parts.push(String(row.name));
+  for (const key of PART_ORDER) {
+    const v = row.address[key];
+    if (v && !parts.some((p) => compact(p) === compact(v))) parts.push(String(v));
+  }
+  if (!parts.length) return null;
+  const latitude = Number(row.lat);
+  const longitude = Number(row.lon);
+  // A short, readable label: the place, its city and its state.
+  const city = row.address.city || row.address.town || row.address.village || row.address.state_district || row.address.county;
+  const label = [...new Set([parts[0], city, row.address.state].filter(Boolean))].join(', ');
+  return {
+    label,
+    latitude: Number.isFinite(latitude) ? latitude : null,
+    longitude: Number.isFinite(longitude) ? longitude : null,
+    parts,
+    countryCode: String(row.address.country_code || '').toLowerCase() || null,
+  };
+}
+
+/** Look up a place the citizen typed. Null when off, not found or unreachable. */
+async function search(text) {
+  const q = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!isEnabled() || q.length < 3) return null;
+  const key = `s:${q.toLowerCase()}`;
+  const hit = cached(key);
+  if (hit !== undefined) return hit;
+  const params = { q, format: 'jsonv2', addressdetails: '1', limit: '1' };
+  if (countries()) params.countrycodes = countries();
+  const rows = await fetchJson('/search', params);
+  if (rows === null) return null; // not cached: the service may be back soon
+  const place = Array.isArray(rows) && rows.length ? toPlace(rows[0]) : null;
+  remember(key, place);
+  return place;
+}
+
+/** Turn a phone's position into an address. Null when off, not found or unreachable. */
+async function reverse(latitude, longitude) {
+  const lat = Number(latitude);
+  const lon = Number(longitude);
+  if (!isEnabled() || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const key = `r:${lat.toFixed(4)},${lon.toFixed(4)}`;
+  const hit = cached(key);
+  if (hit !== undefined) return hit;
+  const row = await fetchJson('/reverse', { lat: String(lat), lon: String(lon), format: 'jsonv2', addressdetails: '1', zoom: '16' });
+  if (row === null) return null;
+  const place = row && !row.error ? toPlace(row) : null;
+  remember(key, place);
+  return place;
+}
+
+// ── 2. Decide who handles it ────────────────────────────────────────────────
+
+/** Lowercase letters and digits only, without words that only say what kind of place it is. */
+function compact(name) {
+  return String(name || '').toLowerCase()
+    .replace(/\b(city|district|taluka|tehsil|ward|municipal corporation|nagar palika|division)\b/g, ' ')
+    .replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+let jurisdictionCache = { at: 0, rows: null };
+
+async function loadJurisdictions() {
+  if (jurisdictionCache.rows && Date.now() - jurisdictionCache.at < 60 * 1000) return jurisdictionCache.rows;
+  const rows = await prisma.jurisdictionMaster.findMany({
+    where: { status: 'active' },
+    select: { jurisdiction_id: true, name: true, type: true, parent_id: true },
+    take: 50000,
+  });
+  jurisdictionCache = { at: Date.now(), rows };
+  return rows;
+}
+
+/**
+ * The most specific jurisdiction that matches the place and whose ancestors
+ * agree with it. Returns { id, name, type, depth } or null.
+ */
+function matchJurisdiction(place, rows) {
+  if (!place || !Array.isArray(place.parts) || !rows || !rows.length) return null;
+  const byId = new Map(rows.map((r) => [r.jurisdiction_id, r]));
+  const wanted = new Set(place.parts.map(compact).filter(Boolean));
+  const ancestorsAgree = (row) => {
+    let depth = 0;
+    let p = row.parent_id ? byId.get(row.parent_id) : null;
+    while (p) {
+      depth += 1;
+      if (!wanted.has(compact(p.name))) return -1;
+      p = p.parent_id ? byId.get(p.parent_id) : null;
+      if (depth > 20) return -1;
+    }
+    return depth;
+  };
+  for (const part of place.parts) {
+    const key = compact(part);
+    if (!key) continue;
+    let best = null;
+    for (const row of rows) {
+      if (compact(row.name) !== key) continue;
+      const depth = ancestorsAgree(row);
+      if (depth < 0) continue;
+      if (!best || depth > best.depth) best = { id: row.jurisdiction_id, name: row.name, type: row.type, depth };
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
+/**
+ * Where a record about this place goes: the jurisdiction, and the area name
+ * that decides the reviewer. A ward with no children, or any place an area
+ * coordinator is assigned to, keeps its name as the area; otherwise the area is
+ * left empty, which puts the record in the general coordinator's queue.
+ */
+async function routeFor(place) {
+  const rows = await loadJurisdictions();
+  const match = matchJurisdiction(place, rows);
+  if (!match) return null;
+  const hasChildren = rows.some((r) => r.parent_id === match.id);
+  let area = hasChildren ? null : match.name;
+  if (!area) {
+    const coordinator = await prisma.user.findFirst({ where: { role: 'coordinator_area', assignedArea: match.name }, select: { user_id: true } });
+    if (coordinator) area = match.name;
+  }
+  return { id: match.id, name: match.name, type: match.type, area };
+}
+
+module.exports = {
+  search,
+  reverse,
+  routeFor,
+  matchJurisdiction,
+  isEnabled,
+  ATTRIBUTION,
+  // exposed for tests
+  _compact: compact,
+  _toPlace: toPlace,
+  _clearCache: () => { cache.clear(); jurisdictionCache = { at: 0, rows: null }; nextSlot = 0; },
+};
