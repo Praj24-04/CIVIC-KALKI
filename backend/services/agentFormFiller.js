@@ -28,6 +28,7 @@ const voice = require('./agentVoice');
 const aiClient = require('./aiClient');
 const language = require('./agentLanguage');
 const locator = require('./locator');
+const placeSpelling = require('./placeSpelling');
 const { validateWorkflowTransition, executeWorkflowTransition } = require('./workflowEngine');
 const { firstWorkflowStatus } = require('./ruleEngine');
 
@@ -559,9 +560,21 @@ function teamFor(ward) {
  * find the jurisdiction that covers it. Sets the area when one does.
  * @returns {{ place: object|null, route: object|null }}
  */
-async function locatePlace(session, text) {
-  const place = await locator.search(text);
+/** Use a found place as the area of this report. */
+function useRoute(session, place, route) {
+  session.ward = { id: route.id, name: route.name, area: route.area };
+  session.located = { wardId: route.id, label: place.label, latitude: place.latitude, longitude: place.longitude };
+}
+
+async function locatePlace(session, text, { allowGuess = true } = {}) {
+  const found = await locator.lookup(text, allowGuess && useAi(session) ? placeSpelling.suggestSpelling : null);
+  const place = found && (allowGuess || !found.confirm) ? found.place : null;
   const route = place ? await locator.routeFor(place, text) : null;
+  if (route && found.confirm) {
+    // Not an exact match (a typo forgiven, or an AI spelling): the citizen says yes first.
+    session.pendingPlace = { place, route, text, how: found.how };
+    return { place, route: null, pending: session.pendingPlace };
+  }
   if (!route) {
     // Not on the map as written (a spelling OpenStreetMap does not know, such as
     // "bibewadi" for Bibwewadi), but the citizen named a city we have: send it
@@ -573,8 +586,7 @@ async function locatePlace(session, text) {
     if (city.rest) session.place = city.rest;
     return { place: null, route: city, byName: true };
   }
-  session.ward = { id: route.id, name: route.name, area: route.area };
-  session.located = { wardId: route.id, label: place.label, latitude: place.latitude, longitude: place.longitude };
+  useRoute(session, place, route);
   // The area answer is not also the exact spot: drop it, so "where exactly?" is asked.
   if (session.place && understanding.normalize(text).includes(understanding.normalize(session.place))) session.place = null;
   return { place, route };
@@ -657,8 +669,8 @@ async function applyEdits(session, edits, wards) {
         continue;
       }
       const before = session.ward ? session.ward.id : null;
-      const { route } = await locatePlace(session, raw);
-      if (!route) { problems.push(`I could not find the area "${raw.slice(0, 40)}".`); continue; }
+      const { route } = await locatePlace(session, raw, { allowGuess: false });
+      if (!route) { problems.push(`I could not find the area "${raw.slice(0, 40)}". Check the spelling, or add the city, for example "Bibwewadi, Pune".`); continue; }
       if (before !== route.id) changed.push('area');
     } else if (key === '__place') {
       const v = raw.slice(0, 120) || null;
@@ -1232,6 +1244,29 @@ async function conversationTurn(sessionId, userMessage, user, attachedFile, edit
 
   const asked = session.asked;
 
+  // The answer to "Did you mean …?" about a place found by a forgiving search.
+  if (asked === '__ward' && session.pendingPlace) {
+    const pending = session.pendingPlace;
+    session.pendingPlace = null;
+    const yn = understanding.ruleIntent(message);
+    if (yn === 'confirm' || understanding.normalize(message) === understanding.normalize(pending.place.label)) {
+      useRoute(session, pending.place, pending.route);
+      if (session.place && understanding.normalize(pending.text).includes(understanding.normalize(session.place))) session.place = null;
+      return nextStep(session, wards, `Thanks. ${teamFor(session.ward)} will look at it.`);
+    }
+    if (yn === 'deny') {
+      // Not that place: use the city they named, if any; otherwise ask again.
+      const city = await locator.cityNamedIn(pending.text);
+      if (city) {
+        session.ward = { id: city.id, name: city.name, area: city.area };
+        if (city.rest) session.place = city.rest;
+        return nextStep(session, wards, `Okay. I will send it to ${teamFor(session.ward).replace(/^The /, 'the ')}, with your words as the place.`);
+      }
+      return { type: 'question', text: 'Okay. Which area is it in? Adding the city helps, for example "Bibwewadi, Pune".', invalid: '__ward' };
+    }
+    // Anything else is a new answer to "which area?".
+  }
+
   // "Somewhere else" to the suggested area: ask openly, without a list of names.
   if (asked === '__ward' && SOMEWHERE_ELSE.test(understanding.normalize(message))) {
     session.nearWard = null;
@@ -1399,7 +1434,17 @@ async function conversationTurn(sessionId, userMessage, user, attachedFile, edit
   let locatedNote = '';
   if (asked === '__ward' && !session.ward && !accepted.length && !understanding.closeWards(message, wards).length) {
     // Not one of our area names: ask OpenStreetMap where it is, and who covers it.
-    const { place, route, byName } = await locatePlace(session, message);
+    const { place, route, byName, pending } = await locatePlace(session, message);
+    if (pending) {
+      const byAi = pending.how === 'ai';
+      return {
+        type: 'question',
+        text: `Did you mean ${pending.place.label}?${byAi ? ' (spelling suggested by AI, checked on OpenStreetMap)' : ' (found on OpenStreetMap)'}`,
+        options: [{ label: 'Yes', value: 'yes' }, { label: 'No', value: 'no' }],
+        voice: 'rules',
+        ...(byAi ? { aiSpelling: true } : {}),
+      };
+    }
     if (route && byName) {
       const spot = session.place ? `"${session.place}"` : 'that place';
       return nextStep(session, wards, `I could not find ${spot} on the map, so I will send it to ${teamFor(session.ward).replace(/^The /, 'the ')}, with your words as the place.`);

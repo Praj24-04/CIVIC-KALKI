@@ -28,6 +28,15 @@
  *   GEOCODER_TIMEOUT_MS default 3000
  *   GEOCODER_USER_AGENT default "CIVIC-KALKI civic assistant"; add your own
  *                       contact for a public deployment
+ *   PHOTON              "on" (default) or "off": the typo-tolerant second search
+ *   PHOTON_URL          default https://photon.komoot.io
+ *
+ * Search order (lookup): Nominatim, exact spelling → Photon, which forgives
+ * typos ("bibewadi" → Bibwewadi), on the same OpenStreetMap data → a spelling
+ * suggested by AI, used only if the map then finds it. A result that was not
+ * an exact match is returned with `confirm: true`: the assistant asks "Did you
+ * mean …?" before using it. A guess must also look like what was typed
+ * (similar spelling), so it cannot jump to an unrelated place.
  */
 
 const prisma = require('../db');
@@ -82,23 +91,24 @@ function remember(key, value) {
   cache.set(key, { value, expires: Date.now() + (value ? HIT_TTL_MS : MISS_TTL_MS) });
 }
 
-let nextSlot = 0;
+// One request per second to each service (Nominatim's policy; Photon's fair use).
+const nextSlot = new Map();
 
 /** Wait for this process's next request slot; false if that would take longer than the budget. */
-async function takeSlot(budgetMs) {
+async function takeSlot(budgetMs, service = 'nominatim') {
   const now = Date.now();
-  const wait = Math.max(0, nextSlot - now);
+  const wait = Math.max(0, (nextSlot.get(service) || 0) - now);
   if (wait > budgetMs) return false;
-  nextSlot = now + wait + MIN_GAP_MS;
+  nextSlot.set(service, now + wait + MIN_GAP_MS);
   if (wait) await new Promise((r) => setTimeout(r, wait));
   return true;
 }
 
-async function fetchJson(path, params) {
+async function fetchJson(path, params, { base = baseUrl(), service = 'nominatim' } = {}) {
   const budget = timeoutMs();
   const started = Date.now();
-  if (!(await takeSlot(budget))) return null;
-  const url = `${baseUrl()}${path}?${new URLSearchParams(params)}`;
+  if (!(await takeSlot(budget, service))) return null;
+  const url = `${base}${path}?${new URLSearchParams(params)}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(1, budget - (Date.now() - started)));
   try {
@@ -107,12 +117,12 @@ async function fetchJson(path, params) {
       signal: controller.signal,
     });
     if (!res.ok) {
-      console.warn(`[LOCATOR] OpenStreetMap answered HTTP ${res.status}`);
+      console.warn(`[LOCATOR] ${service} answered HTTP ${res.status}`);
       return null;
     }
     return await res.json();
   } catch (err) {
-    console.warn('[LOCATOR] OpenStreetMap lookup failed:', err && err.name === 'AbortError' ? 'timed out' : String(err && err.message ? err.message : err));
+    console.warn(`[LOCATOR] ${service} lookup failed:`, err && err.name === 'AbortError' ? 'timed out' : String(err && err.message ? err.message : err));
     return null;
   } finally {
     clearTimeout(timer);
@@ -190,6 +200,123 @@ async function search(text) {
   const place = Array.isArray(rows) && rows.length ? toPlace(bestResult(rows)) : null;
   remember(key, place);
   return place;
+}
+
+// ── Photon: the same map data, forgiving typos ─────────────────────────────
+
+function photonEnabled() {
+  return isEnabled() && String(process.env.PHOTON || '').trim().toLowerCase() !== 'off';
+}
+
+function photonUrl() {
+  return String(process.env.PHOTON_URL || 'https://photon.komoot.io').trim().replace(/\/+$/, '');
+}
+
+const INDIA_BBOX = '68.1,6.5,97.4,35.7'; // west, south, east, north
+const PHOTON_AREA_TYPES = ['locality', 'district', 'city', 'county', 'state'];
+
+/** Photon feature → the same shape as toPlace. */
+function photonToPlace(feature) {
+  const p = feature && feature.properties;
+  if (!p || !p.name) return null;
+  const parts = [];
+  for (const v of [p.name, p.locality, p.district, p.city, p.county, p.state, p.country]) {
+    if (v && !parts.some((x) => compact(x) === compact(v))) parts.push(String(v));
+  }
+  const [lon, lat] = (feature.geometry && feature.geometry.coordinates) || [];
+  const label = [...new Set([p.name, p.city || p.county, p.state].filter(Boolean))].join(', ');
+  return {
+    label,
+    latitude: Number.isFinite(Number(lat)) ? Number(lat) : null,
+    longitude: Number.isFinite(Number(lon)) ? Number(lon) : null,
+    parts,
+    countryCode: String(p.countrycode || '').toLowerCase() || null,
+  };
+}
+
+/** Typo-tolerant search. Null when off, not found or unreachable. */
+async function photonSearch(text) {
+  const q = placeQuery(text).slice(0, 200);
+  if (!photonEnabled() || q.length < 3) return null;
+  const key = `p:${q.toLowerCase()}`;
+  const hit = cached(key);
+  if (hit !== undefined) return hit;
+  const params = { q, limit: '5', lang: 'en' };
+  const allowed = countries().split(',').map((c) => c.trim()).filter(Boolean);
+  if (allowed.length === 1 && allowed[0] === 'in') params.bbox = INDIA_BBOX;
+  const json = await fetchJson('/api', params, { base: photonUrl(), service: 'photon' });
+  if (json === null) return null;
+  const features = ((json && json.features) || [])
+    .filter((f) => !allowed.length || allowed.includes(String(f.properties && f.properties.countrycode || '').toLowerCase()));
+  const isArea = (f) => ['place', 'boundary'].includes(f.properties.osm_key) || PHOTON_AREA_TYPES.includes(f.properties.type);
+  const best = features.find(isArea) || features[0];
+  const place = best ? photonToPlace(best) : null;
+  remember(key, place);
+  return place;
+}
+
+// ── Does a guess look like what was typed? ─────────────────────────────────
+
+function editDistance(a, b, cap) {
+  if (Math.abs(a.length - b.length) > cap) return cap + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const cur = [i];
+    let rowMin = cur[0];
+    for (let j = 1; j <= b.length; j += 1) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      rowMin = Math.min(rowMin, cur[j]);
+    }
+    if (rowMin > cap) return cap + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/**
+ * How closely the place's own name matches some words of what was typed:
+ * 'exact', 'close' (a few letters off, scaled to the length) or null.
+ */
+function spellingMatch(text, place) {
+  if (!place || !place.parts || !place.parts.length) return null;
+  const name = compact(place.parts[0]);
+  if (name.length < 3) return null;
+  const words = placeQuery(text).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const cap = Math.max(1, Math.floor(name.length / 4));
+  let best = cap + 1;
+  for (let len = 1; len <= 3; len += 1) {
+    for (let i = 0; i + len <= words.length; i += 1) {
+      best = Math.min(best, editDistance(compact(words.slice(i, i + len).join(' ')), name, cap));
+      if (best === 0) return 'exact';
+    }
+  }
+  return best <= cap ? 'close' : null;
+}
+
+/**
+ * Find the place, most certain way first.
+ * @param {string} text what the citizen typed
+ * @param {(text: string) => Promise<string|null>} [suggestSpelling] AI spelling suggestion
+ * @returns {Promise<{ place, how: 'map'|'photon'|'ai', confirm: boolean, suggestion?: string }|null>}
+ */
+async function lookup(text, suggestSpelling = null) {
+  const exact = await search(text);
+  if (exact) return { place: exact, how: 'map', confirm: false };
+
+  const fuzzy = await photonSearch(text);
+  const fuzzyMatch = spellingMatch(text, fuzzy);
+  if (fuzzy && fuzzyMatch) return { place: fuzzy, how: 'photon', confirm: fuzzyMatch !== 'exact' };
+
+  if (typeof suggestSpelling === 'function') {
+    let suggestion = null;
+    try { suggestion = await suggestSpelling(text); } catch (err) { suggestion = null; }
+    if (suggestion && compact(suggestion) !== compact(placeQuery(text))) {
+      const checked = (await search(suggestion)) || (await photonSearch(suggestion));
+      // The map must know the suggestion, and it must still look like what was typed.
+      if (checked && spellingMatch(text, checked)) return { place: checked, how: 'ai', confirm: true, suggestion };
+    }
+  }
+  return null;
 }
 
 /** Turn a phone's position into an address. Null when off, not found or unreachable. */
@@ -372,6 +499,9 @@ async function routeFor(place, text = '') {
 
 module.exports = {
   search,
+  photonSearch,
+  lookup,
+  spellingMatch,
   reverse,
   routeFor,
   areaFor,
@@ -384,5 +514,5 @@ module.exports = {
   _placeQuery: placeQuery,
   _bestResult: bestResult,
   _toPlace: toPlace,
-  _clearCache: () => { cache.clear(); jurisdictionCache = { at: 0, rows: null }; nextSlot = 0; },
+  _clearCache: () => { cache.clear(); jurisdictionCache = { at: 0, rows: null }; nextSlot.clear(); },
 };

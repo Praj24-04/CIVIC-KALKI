@@ -34,7 +34,22 @@ const PLACES = {
   [`flyover only, ${CITY.toLowerCase()}`]: [
     { name: 'Karvenagar Flyover', category: 'highway', addresstype: 'road', address: { road: 'Karvenagar Flyover', village: TOWN, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.48', lon: '73.82' },
   ],
+  [`bibwewadi, ${CITY.toLowerCase()}`]: { name: 'Bibwewadi', category: 'place', addresstype: 'suburb', address: { suburb: 'Bibwewadi', city: CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.47', lon: '73.86' },
+  [`shivajinagar, ${CITY.toLowerCase()}`]: { name: 'Shivajinagar', category: 'place', addresstype: 'suburb', address: { suburb: 'Shivajinagar', city: CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.53', lon: '73.85' },
   'far away village': { name: 'Far Village', address: { village: 'Far Village', state: 'Nowhere State', country: 'Elsewhere', country_code: 'in' }, lat: '10', lon: '76' },
+};
+
+// What the stand-in Photon (typo-tolerant) knows: query text → feature.
+const photonFeature = (name, lon = 73.86, lat = 18.48) => ({
+  type: 'Feature',
+  geometry: { type: 'Point', coordinates: [lon, lat] },
+  properties: { name, city: CITY, state: STATE, country: COUNTRY, countrycode: 'IN', osm_key: 'place', type: 'district' },
+});
+const PHOTON = {
+  [`bibewadi, ${CITY.toLowerCase()}`]: [photonFeature('Bibwewadi')],
+  bibewadi: [photonFeature('Bibwewadi')],
+  [`xyzabc, ${CITY.toLowerCase()}`]: [photonFeature('Shivajinagar')],
+  [`photonville, ${CITY.toLowerCase()}`]: [photonFeature('Photonville')],
 };
 
 let server;
@@ -51,6 +66,8 @@ function start() {
       if (url.pathname === '/search') {
         const hit = PLACES[String(url.searchParams.get('q') || '').toLowerCase()];
         res.end(JSON.stringify(hit ? (Array.isArray(hit) ? hit : [hit]) : []));
+      } else if (url.pathname === '/api') {
+        res.end(JSON.stringify({ type: 'FeatureCollection', features: PHOTON[String(url.searchParams.get('q') || '').toLowerCase()] || [] }));
       } else if (url.pathname === '/reverse') {
         res.end(JSON.stringify(PLACES['karve nagar']));
       } else { res.writeHead(404); res.end('{}'); }
@@ -60,7 +77,7 @@ function start() {
 }
 
 describe('L1 — locations through OpenStreetMap', () => {
-  const ENV = ['GEOCODER', 'GEOCODER_URL', 'GEOCODER_TIMEOUT_MS', 'GEOCODER_COUNTRIES', 'GEMINI_API_KEY'];
+  const ENV = ['GEOCODER', 'GEOCODER_URL', 'GEOCODER_TIMEOUT_MS', 'GEOCODER_COUNTRIES', 'GEMINI_API_KEY', 'PHOTON', 'PHOTON_URL'];
   const saved = {};
   let url, citizen, citizenUser, rows, seq = 0;
   const sid = () => `locator-${T}-${seq += 1}`;
@@ -102,6 +119,8 @@ describe('L1 — locations through OpenStreetMap', () => {
     delete process.env.GEMINI_API_KEY;
     process.env.GEOCODER = 'nominatim';
     process.env.GEOCODER_URL = url;
+    process.env.PHOTON_URL = url;
+    delete process.env.PHOTON;
     process.env.GEOCODER_TIMEOUT_MS = '3000';
     delete process.env.GEOCODER_COUNTRIES;
   });
@@ -175,6 +194,24 @@ describe('L1 — locations through OpenStreetMap', () => {
       expect(locator._placeQuery('near FC Road')).toBe('FC Road');
       expect(locator._placeQuery('The area is Kothrud.')).toBe('Kothrud');
       expect(locator._placeQuery('it is in Shivaji nagar area')).toBe('Shivaji nagar');
+    });
+  });
+
+  describe('AI spelling stays off when it should', () => {
+    const { suggestSpelling } = require('../services/placeSpelling');
+    test('no AI key: no suggestion, no call', async () => {
+      delete process.env.GEMINI_API_KEY;
+      expect(await suggestSpelling('bibewadi pune')).toBeNull();
+    });
+    test('switched off with AI_PLACE_SPELLING=off', async () => {
+      process.env.GEMINI_API_KEY = 'unused';
+      process.env.AI_PLACE_SPELLING = 'off';
+      try {
+        expect(await suggestSpelling('bibewadi pune')).toBeNull();
+      } finally {
+        delete process.env.GEMINI_API_KEY;
+        delete process.env.AI_PLACE_SPELLING;
+      }
     });
   });
 
@@ -345,13 +382,123 @@ describe('L1 — locations through OpenStreetMap', () => {
     test('a spelling the map does not know, with a city we have: sent to that city, words kept as the spot', async () => {
       const id = sid();
       await toAreaQuestion(id);
-      const r = await say(id, `its in bibewadi area in ${CITY}`);
-      expect(requests.find((q) => q.path === '/search').params.q).toBe(`bibewadi, ${CITY}`);
-      expect(r.text).toMatch(new RegExp(`could not find "bibewadi" on the map, so I will send it to the coordinators for ${CITY}`));
+      const r = await say(id, `its in kakawadi area in ${CITY}`);
+      expect(requests.find((q) => q.path === '/search').params.q).toBe(`kakawadi, ${CITY}`);
+      expect(r.text).toMatch(new RegExp(`could not find "kakawadi" on the map, so I will send it to the coordinators for ${CITY}`));
       const s = _sessions.get(id);
       expect(s.ward.id).toBe(rows.city.jurisdiction_id);
-      expect(s.place).toBe('bibewadi');
+      expect(s.place).toBe('kakawadi');
       clearSession(id);
+    });
+
+    describe('typos: Photon, then an AI spelling, always confirmed', () => {
+      const placeSpelling = require('../services/placeSpelling');
+      const router = require('../services/agentIntentRouter');
+      afterEach(() => jest.restoreAllMocks());
+      /** As if the AI were working (these tests have no key): the reader does not report it down. */
+      const aiLooksUp = (id) => {
+        const real = router.readDetails;
+        jest.spyOn(router, 'readDetails').mockImplementation(async (a) => ({ ...(await real(a)), aiUnavailable: false }));
+        _sessions.get(id).lastAiFailure = 0;
+      };
+
+      test('a typo Photon forgives is offered as "Did you mean", and yes uses it', async () => {
+        const id = sid();
+        await toAreaQuestion(id);
+        let r = await say(id, `its in bibewadi area in ${CITY}`);
+        expect(r.type).toBe('question');
+        expect(r.text).toMatch(new RegExp(`Did you mean Bibwewadi, ${CITY}, ${STATE}\\? \\(found on OpenStreetMap\\)`));
+        expect(r.options.map((o) => o.value)).toEqual(['yes', 'no']);
+        expect(_sessions.get(id).ward).toBeNull(); // nothing decided yet
+        const photon = requests.find((q) => q.path === '/api');
+        expect(photon.params).toMatchObject({ q: `bibewadi, ${CITY}`, limit: '5', lang: 'en', bbox: '68.1,6.5,97.4,35.7' });
+
+        r = await say(id, 'yes');
+        const s = _sessions.get(id);
+        expect(s.ward.id).toBe(rows.city.jurisdiction_id);
+        expect(s.located.label).toBe(`Bibwewadi, ${CITY}, ${STATE}`);
+        expect(r.text).toMatch(/^Thanks\./);
+        clearSession(id);
+      });
+
+      test('no to "Did you mean": the city they typed, with their words as the spot', async () => {
+        const id = sid();
+        await toAreaQuestion(id);
+        await say(id, `bibewadi, ${CITY}`);
+        const r = await say(id, 'no');
+        const s = _sessions.get(id);
+        expect(s.ward.id).toBe(rows.city.jurisdiction_id);
+        expect(s.located).toBeFalsy();
+        expect(s.place).toBe('bibewadi');
+        expect(r.text).toMatch(/with your words as the place/);
+        clearSession(id);
+      });
+
+      test('a Photon answer that looks nothing like what was typed is not offered', async () => {
+        const id = sid();
+        await toAreaQuestion(id);
+        const r = await say(id, `xyzabc, ${CITY}`);
+        expect(r.text).not.toMatch(/Did you mean/);
+        expect(_sessions.get(id).ward.id).toBe(rows.city.jurisdiction_id); // the named city
+        clearSession(id);
+      });
+
+      test('an exact name from Photon needs no question', async () => {
+        const id = sid();
+        await toAreaQuestion(id);
+        const r = await say(id, `Photonville, ${CITY}`);
+        expect(r.text).toMatch(/Found it: Photonville/);
+        clearSession(id);
+      });
+
+      test('an AI spelling is offered only after the map finds it, and is labelled', async () => {
+        const spy = jest.spyOn(placeSpelling, 'suggestSpelling').mockResolvedValue(`Bibwewadi, ${CITY}`);
+        const id = sid();
+        await toAreaQuestion(id);
+        aiLooksUp(id);
+        const r = await say(id, `bbwwadi, ${CITY}`);
+        expect(spy).toHaveBeenCalled();
+        expect(r.text).toMatch(/Did you mean Bibwewadi.*\(spelling suggested by AI, checked on OpenStreetMap\)/);
+        expect(r.aiSpelling).toBe(true);
+        await say(id, 'yes');
+        expect(_sessions.get(id).ward.id).toBe(rows.city.jurisdiction_id);
+        clearSession(id);
+      });
+
+      test('an AI spelling that swaps in a different place is not offered', async () => {
+        const spy = jest.spyOn(placeSpelling, 'suggestSpelling').mockResolvedValue(`Shivajinagar, ${CITY}`);
+        const id = sid();
+        await toAreaQuestion(id);
+        aiLooksUp(id);
+        const r = await say(id, `bbwwadi, ${CITY}`);
+        expect(spy).toHaveBeenCalled();
+        expect(r.text).not.toMatch(/Did you mean/);
+        expect(r.text).toMatch(/could not find "bbwwadi" on the map/);
+        clearSession(id);
+      });
+
+      test('no AI and nothing on the map: the named city, as before', async () => {
+        jest.spyOn(placeSpelling, 'suggestSpelling').mockResolvedValue(null);
+        const id = sid();
+        await toAreaQuestion(id);
+        const r = await say(id, `qqqq, ${CITY}`);
+        expect(r.text).toMatch(/could not find "qqqq" on the map/);
+        clearSession(id);
+      });
+
+      test('the summary card never guesses: a typo there is refused with a hint', async () => {
+        const id = sid();
+        await toAreaQuestion(id);
+        let r = await skipExtras(id, await say(id, WARD));
+        // Photon would offer Bibwewadi, but the card has no "Did you mean" step.
+        r = await continueFormFilling(id, 'Edited the details', citizenUser, [], null, { edits: { __ward: 'bibewadi' } });
+        expect(r.lead).toMatch(/could not find the area.*Check the spelling/);
+        expect(_sessions.get(id).ward.id).toBe(rows.ward.jurisdiction_id);
+        // With the city typed, it goes to that city.
+        r = await continueFormFilling(id, 'Edited the details', citizenUser, [], null, { edits: { __ward: `bibewadi, ${CITY}` } });
+        expect(_sessions.get(id).ward.id).toBe(rows.city.jurisdiction_id);
+        clearSession(id);
+      });
     });
 
     test('a place found on the map that no team covers is said plainly', async () => {
