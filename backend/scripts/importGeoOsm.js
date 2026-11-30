@@ -52,20 +52,32 @@ rel(${Number(relationId)});map_to_area->.s;
 out tags;`;
 }
 
-async function overpass(query, endpoint = DEFAULT_ENDPOINT) {
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': USER_AGENT },
-      body: new URLSearchParams({ data: query }),
-    });
-    if (res.ok) return res.json();
-    // Busy (429) or timed out (504): wait and try again.
-    if ((res.status === 429 || res.status === 504) && attempt < 3) {
-      await new Promise((r) => setTimeout(r, attempt * 15000));
+// Busy, overloaded or timed out: worth waiting and asking again.
+const RETRY_STATUS = new Set([429, 502, 503, 504]);
+const ATTEMPTS = 4;
+
+async function overpass(query, endpoint = DEFAULT_ENDPOINT, log = console.log) {
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+    let res = null;
+    let failure = null;
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': USER_AGENT },
+        body: new URLSearchParams({ data: query }),
+      });
+    } catch (err) {
+      failure = err;
+    }
+    if (res && res.ok) return res.json();
+    const why = res ? `HTTP ${res.status}` : String(failure && failure.message ? failure.message : failure);
+    if ((!res || RETRY_STATUS.has(res.status)) && attempt < ATTEMPTS) {
+      const wait = attempt * 20;
+      log(`  Overpass is busy (${why}); trying again in ${wait} s (attempt ${attempt + 1} of ${ATTEMPTS})...`);
+      await new Promise((r) => setTimeout(r, wait * 1000));
       continue;
     }
-    throw new Error(`Overpass answered HTTP ${res.status}`);
+    throw new Error(`Overpass answered ${why}`);
   }
   throw new Error('Overpass did not answer.');
 }
@@ -137,6 +149,7 @@ async function upsert(prisma, { name, type, code, parentId }) {
  */
 async function importFromOsm({ prisma, fetchOverpass, countryName = 'India', onlyState = null, towns = true, dryRun = false, pauseMs = PAUSE_MS, log = console.log }) {
   const totals = { states: 0, created: 0, updated: 0, kept: 0, planned: 0 };
+  log('Asking OpenStreetMap for the list of states (this can take a minute or two)...');
   const states = parseStates(await fetchOverpass(STATES_QUERY))
     .filter((s) => !onlyState || s.name.toLowerCase() === String(onlyState).toLowerCase());
   if (!states.length) throw new Error(onlyState ? `No state named "${onlyState}" on OpenStreetMap.` : 'OpenStreetMap returned no states.');
@@ -149,6 +162,7 @@ async function importFromOsm({ prisma, fetchOverpass, countryName = 'India', onl
 
   for (const [i, state] of states.entries()) {
     if (i && pauseMs) await new Promise((r) => setTimeout(r, pauseMs));
+    log(`Fetching ${state.name} (${i + 1} of ${states.length})...`);
     const items = parseStateContents(await fetchOverpass(stateQuery(state.osmId, { towns })));
     totals.states += 1;
     if (dryRun) {
@@ -180,6 +194,7 @@ if (require.main === module) {
   importFromOsm({
     prisma,
     fetchOverpass: (q) => overpass(q, endpoint),
+    log: console.log,
     onlyState: arg('state'),
     towns: !args.includes('--no-towns'),
     dryRun,
@@ -191,9 +206,11 @@ if (require.main === module) {
       return prisma.$disconnect();
     })
     .catch(async (err) => {
-      const hint = /fetch failed|ENOTFOUND|ECONNREFUSED/i.test(String(err.message)) ? ' (no connection to Overpass: check the internet, or try --endpoint=https://overpass.kumi.systems/api/interpreter)' : '';
+      const hint = /fetch failed|ENOTFOUND|ECONNREFUSED|HTTP 5\d\d|HTTP 429/i.test(String(err.message)) ? ' (Overpass is busy or unreachable: wait a few minutes and run it again, or try another server with --endpoint=https://overpass.kumi.systems/api/interpreter)' : '';
       console.error(`\nImport failed: ${err.message}${hint}`);
       await prisma.$disconnect();
-      process.exit(1);
+      // exitCode, not process.exit(): exiting while a network handle is closing
+      // crashes Node on Windows ("Assertion failed ... UV_HANDLE_CLOSING").
+      process.exitCode = 1;
     });
 }
