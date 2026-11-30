@@ -562,10 +562,12 @@ function teamFor(ward) {
 async function locatePlace(session, text) {
   const place = await locator.search(text);
   if (!place) return { place: null, route: null };
-  const route = await locator.routeFor(place);
+  const route = await locator.routeFor(place, text);
   if (!route) return { place, route: null };
   session.ward = { id: route.id, name: route.name, area: route.area };
   session.located = { wardId: route.id, label: place.label, latitude: place.latitude, longitude: place.longitude };
+  // The area answer is not also the exact spot: drop it, so "where exactly?" is asked.
+  if (session.place && understanding.normalize(text).includes(understanding.normalize(session.place))) session.place = null;
   return { place, route };
 }
 

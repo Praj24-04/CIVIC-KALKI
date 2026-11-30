@@ -162,6 +162,17 @@ function placeQuery(text) {
   return q;
 }
 
+// Kinds of answer that name an area people live in, best first. A citizen who
+// answers "which area?" means one of these, not a flyover or a bus stop.
+const AREA_TYPES = ['neighbourhood', 'suburb', 'quarter', 'locality', 'hamlet', 'village', 'town',
+  'city_district', 'city', 'municipality', 'county', 'state_district', 'state'];
+
+/** The first answer that is an area; else Nominatim's own first answer. */
+function bestResult(rows) {
+  const isArea = (r) => ['place', 'boundary'].includes(r.category) || AREA_TYPES.includes(r.addresstype);
+  return rows.find(isArea) || rows[0];
+}
+
 /** Look up a place the citizen typed. Null when off, not found or unreachable. */
 async function search(text) {
   const q = placeQuery(text).slice(0, 200);
@@ -169,11 +180,12 @@ async function search(text) {
   const key = `s:${q.toLowerCase()}`;
   const hit = cached(key);
   if (hit !== undefined) return hit;
-  const params = { q, format: 'jsonv2', addressdetails: '1', limit: '1' };
+  // Several answers, so an area can win over a road or a shop with the same name.
+  const params = { q, format: 'jsonv2', addressdetails: '1', limit: '5' };
   if (countries()) params.countrycodes = countries();
   const rows = await fetchJson('/search', params);
   if (rows === null) return null; // not cached: the service may be back soon
-  const place = Array.isArray(rows) && rows.length ? toPlace(rows[0]) : null;
+  const place = Array.isArray(rows) && rows.length ? toPlace(bestResult(rows)) : null;
   remember(key, place);
   return place;
 }
@@ -270,10 +282,56 @@ async function areaFor(name) {
   return coordinator ? wanted : null;
 }
 
-/** Where a record about this place goes: { id, name, type, area } or null. */
-async function routeFor(place) {
+/**
+ * A jurisdiction the citizen named in so many words ("…, pune") that fits the
+ * place found: its ancestors agree with the map's answer. Null when none, or
+ * when the name is ambiguous.
+ */
+function namedByCitizen(text, place, rows) {
+  if (!text) return null;
+  const said = new Set();
+  const words = String(text).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  for (let len = 1; len <= 3; len += 1) {
+    for (let i = 0; i + len <= words.length; i += 1) said.add(compact(words.slice(i, i + len).join(' ')));
+  }
+  const byId = new Map(rows.map((r) => [r.jurisdiction_id, r]));
+  const wanted = new Set(place.parts.map(compact).filter(Boolean));
+  const fits = (row) => {
+    for (let p = row.parent_id ? byId.get(row.parent_id) : null, n = 0; p; p = p.parent_id ? byId.get(p.parent_id) : null, n += 1) {
+      if (n > 20 || !wanted.has(compact(p.name))) return false;
+    }
+    return true;
+  };
+  // Only places that hold other places (a city, a district): a citizen naming
+  // their city is telling us which one, not naming a ward.
+  const parents = new Set(rows.map((r) => r.parent_id).filter(Boolean));
+  const hits = rows.filter((r) => parents.has(r.jurisdiction_id) && r.parent_id && compact(r.name).length >= 3 && said.has(compact(r.name)) && fits(r));
+  const names = new Set(hits.map((r) => compact(r.name)));
+  if (names.size !== 1) return null;
+  return hits.sort((a, b) => a.name.length - b.name.length)[0];
+}
+
+function isWithin(rows, childId, ancestorId) {
+  const byId = new Map(rows.map((r) => [r.jurisdiction_id, r]));
+  for (let r = byId.get(childId), n = 0; r && n < 20; r = r.parent_id ? byId.get(r.parent_id) : null, n += 1) {
+    if (r.jurisdiction_id === ancestorId) return true;
+  }
+  return false;
+}
+
+/**
+ * Where a record about this place goes: { id, name, type, area } or null.
+ * `text` is what the citizen typed: a city they named ("karvenagar, pune")
+ * wins over a different place the map's answer happens to sit in, unless the
+ * map's answer is inside that city.
+ */
+async function routeFor(place, text = '') {
   const rows = await loadJurisdictions();
-  const match = matchJurisdiction(place, rows);
+  let match = matchJurisdiction(place, rows);
+  const named = namedByCitizen(text, place, rows);
+  if (named && (!match || !isWithin(rows, match.id, named.jurisdiction_id))) {
+    match = { id: named.jurisdiction_id, name: named.name, type: named.type };
+  }
   if (!match) return null;
   return { id: match.id, name: match.name, type: match.type, area: await areaFor(match.name) };
 }
@@ -289,6 +347,7 @@ module.exports = {
   // exposed for tests
   _compact: compact,
   _placeQuery: placeQuery,
+  _bestResult: bestResult,
   _toPlace: toPlace,
   _clearCache: () => { cache.clear(); jurisdictionCache = { at: 0, rows: null }; nextSlot = 0; },
 };

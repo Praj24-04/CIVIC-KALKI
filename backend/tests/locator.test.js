@@ -18,12 +18,22 @@ const CITY = `Testcity${T}`;
 const WARD = `Testward${T}`;
 const OTHER_CITY = `Othercity${T}`;
 
-// What the stand-in Nominatim knows: query text → address.
+const TOWN = `Anandtown${T}`; // a different town in the same state, like Anandnagar
+
+// What the stand-in Nominatim knows: query text → address (or several answers).
 const PLACES = {
   'karve nagar': { name: 'Karve Nagar', address: { suburb: 'Karve Nagar', city: CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.49', lon: '73.82' },
   [WARD.toLowerCase()]: { name: WARD, address: { suburb: WARD, city: CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.50', lon: '73.81' },
   'same name elsewhere': { name: WARD, address: { suburb: WARD, city: OTHER_CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '19.0', lon: '72.8' },
   'karvenagar, pune': { name: 'Karve Nagar', address: { suburb: 'Karve Nagar', city: CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.49', lon: '73.82' },
+  // Like the real answer for "karvenagar, pune": a flyover first, sitting in another town.
+  [`karvenagar flyover test, ${CITY.toLowerCase()}`]: [
+    { name: 'Karvenagar Flyover', category: 'highway', addresstype: 'road', address: { road: 'Karvenagar Flyover', village: TOWN, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.48', lon: '73.82' },
+    { name: 'Karve Nagar', category: 'place', addresstype: 'suburb', address: { suburb: 'Karve Nagar', city: CITY, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.49', lon: '73.82' },
+  ],
+  [`flyover only, ${CITY.toLowerCase()}`]: [
+    { name: 'Karvenagar Flyover', category: 'highway', addresstype: 'road', address: { road: 'Karvenagar Flyover', village: TOWN, state: STATE, country: COUNTRY, country_code: 'in' }, lat: '18.48', lon: '73.82' },
+  ],
   'far away village': { name: 'Far Village', address: { village: 'Far Village', state: 'Nowhere State', country: 'Elsewhere', country_code: 'in' }, lat: '10', lon: '76' },
 };
 
@@ -40,7 +50,7 @@ function start() {
       res.setHeader('content-type', 'application/json');
       if (url.pathname === '/search') {
         const hit = PLACES[String(url.searchParams.get('q') || '').toLowerCase()];
-        res.end(JSON.stringify(hit ? [hit] : []));
+        res.end(JSON.stringify(hit ? (Array.isArray(hit) ? hit : [hit]) : []));
       } else if (url.pathname === '/reverse') {
         res.end(JSON.stringify(PLACES['karve nagar']));
       } else { res.writeHead(404); res.end('{}'); }
@@ -81,7 +91,8 @@ describe('L1 — locations through OpenStreetMap', () => {
     const state = await prisma.jurisdictionMaster.create({ data: { name: STATE, type: 'state', parent_id: country.jurisdiction_id } });
     const city = await prisma.jurisdictionMaster.create({ data: { name: CITY, type: 'city', parent_id: state.jurisdiction_id } });
     const ward = await prisma.jurisdictionMaster.create({ data: { name: WARD, type: 'ward', parent_id: city.jurisdiction_id } });
-    rows = { country, state, city, ward };
+    const town = await prisma.jurisdictionMaster.create({ data: { name: TOWN, type: 'town', parent_id: state.jurisdiction_id } });
+    rows = { country, state, city, ward, town };
   });
 
   beforeEach(() => {
@@ -98,7 +109,7 @@ describe('L1 — locations through OpenStreetMap', () => {
   afterAll(async () => {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     await new Promise((r) => server.close(r));
-    const ids = [rows.ward, rows.city, rows.state, rows.country].map((r) => r.jurisdiction_id);
+    const ids = [rows.ward, rows.town, rows.city, rows.state, rows.country].map((r) => r.jurisdiction_id);
     await prisma.parameterValue.deleteMany({ where: { entity: { owner_user_id: citizen.user.user_id } } });
     await prisma.entity.updateMany({ where: { jurisdiction_id: { in: ids } }, data: { jurisdiction_id: null } });
     await cleanupAll();
@@ -113,7 +124,7 @@ describe('L1 — locations through OpenStreetMap', () => {
       expect(a.latitude).toBeCloseTo(18.49);
       await locator.search('karve nagar');
       expect(requests).toHaveLength(1); // second answer from the cache
-      expect(requests[0].params).toEqual({ q: 'Karve Nagar', format: 'jsonv2', addressdetails: '1', limit: '1', countrycodes: 'in' });
+      expect(requests[0].params).toEqual({ q: 'Karve Nagar', format: 'jsonv2', addressdetails: '1', limit: '5', countrycodes: 'in' });
       expect(requests[0].headers['user-agent']).toMatch(/CIVIC-KALKI/);
     });
 
@@ -263,6 +274,55 @@ describe('L1 — locations through OpenStreetMap', () => {
         await prisma.jurisdictionMaster.deleteMany({ where: { parent_id: bulkParent.jurisdiction_id } });
         await prisma.jurisdictionMaster.delete({ where: { jurisdiction_id: bulkParent.jurisdiction_id } });
       }
+    });
+
+    test('an area beats a road with the same name (a flyover came first)', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      const r = await say(id, `its in karvenagar flyover test, ${CITY}`);
+      expect(r.text).toMatch(/Found it: Karve Nagar/);
+      expect(_sessions.get(id).ward.id).toBe(rows.city.jurisdiction_id);
+      expect(requests.find((q) => q.path === '/search').params.limit).toBe('5');
+      clearSession(id);
+    });
+
+    test('the city the citizen typed wins over another town the map answer sits in', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      await say(id, `flyover only, ${CITY}`);
+      const s = _sessions.get(id);
+      expect(s.ward.id).toBe(rows.city.jurisdiction_id);
+      expect(s.ward.name).not.toBe(TOWN);
+      clearSession(id);
+    });
+
+    test('the area answer is not repeated as the exact spot', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      const r = await say(id, `its in karvenagar flyover test, ${CITY}`);
+      // A spot given earlier ("outside my building") stays; the area answer is not added to it.
+      expect(String(_sessions.get(id).place || '')).not.toMatch(/karvenagar/i);
+      const card = await skipExtras(id, r);
+      const where = card.summary.find((x) => x.label.startsWith('Where')).value;
+      expect(where.toLowerCase().split('karve').length - 1).toBe(1);
+      clearSession(id);
+    });
+
+    test('when the spot was only taken from the area answer, it is dropped and asked properly', async () => {
+      const id = sid();
+      await toAreaQuestion(id);
+      _sessions.get(id).place = null; // as when the first message named no spot
+      const answer = `its in karvenagar flyover test, ${CITY}`;
+      const r = await say(id, answer);
+      expect(_sessions.get(id).place).toBeNull();
+      expect(_sessions.get(id).asked).toBe('__place'); // "where exactly?" is asked
+      expect(r.text).toMatch(/Found it: Karve Nagar/);
+      clearSession(id);
+    });
+
+    test('a named city does not override a more specific place inside it', async () => {
+      const route = await locator.routeFor({ parts: [WARD, CITY, STATE, COUNTRY] }, `${WARD}, ${CITY}`);
+      expect(route.id).toBe(rows.ward.jurisdiction_id);
     });
 
     test('a place found on the map that no team covers is said plainly', async () => {
