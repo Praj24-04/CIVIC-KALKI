@@ -23,7 +23,7 @@ const { applyLocationVisibility, applyLocationVisibilityMany } = require('../ser
 const prisma = require('../db');
 const { getNotificationFeed } = require('../services/notificationFeed');
 const { assertCanWriteEntity, diffChanges, writeAudit, assertOwnerOrStaff, viewerLevel, redactOwnerForViewer, ownerSelectFor, STAFF_ROLES } = require('../services/entityAccess');
-const { afterApprovalWhere } = require('../services/publicStages');
+const { afterApprovalWhere, isAfterApproval } = require('../services/publicStages');
 const { upload, discardUploadedFiles } = require('../services/uploadStorage');
 const { stepFieldsFor, MAX_FILES } = require('../services/stepFields');
 
@@ -1011,6 +1011,8 @@ router.get('/:id/workflow', verifyToken, async (req, res, next) => {
         entityTypeId: entity.entity_type_id,
         isMetadataDriven: rules.length > 0,
         configuredRulesCount: rules.length,
+        // Approved or a later step in its module: anyone may see it (services/publicStages.js).
+        isPublic: isAfterApproval(entity),
         // Note and files of the latest step (owner and staff only: files are attachments).
         latestStep: viewerLevel(entity, req.user) === 'public' ? null : await latestStep(entityId),
         // The module's workflow goes on after approval (work started → resolved → closed).

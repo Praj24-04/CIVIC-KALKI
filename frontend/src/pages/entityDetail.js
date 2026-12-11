@@ -64,17 +64,16 @@ export async function renderEntityDetail({ id }) {
     }
     
     document.getElementById('header-title').textContent = entity.name;
-    const memeEligibleStatuses = ['approved', 'coordinator_approved', 'verified', 'in_progress', 'resolved', 'closed'];
-    const isMemeEligible = memeEligibleStatuses.includes(String(entity.status || '').toLowerCase()) && entity.entityType?.name !== 'Civic Campaign';
-    if (isMemeEligible) {
-      const extraActions = document.getElementById('header-extra-actions');
-      if (extraActions) {
-        extraActions.innerHTML = `
-          <a href="/meme/studio/${entity.entity_id}" class="btn btn-secondary" style="display:inline-flex; align-items:center; gap:6px; font-weight:700; border-color:#f59e0b; color:#d97706; background:#fffbeb;">
-            <span>⚡</span> Create Civic Meme
-          </a>
-        `;
-      }
+    // Civic memes are made by citizens (the server lets only citizens create and
+    // submit them; staff moderate), about issues the public can see: approved or a
+    // later step, as the server decides it (workflow isPublic).
+    const extraActions = document.getElementById('header-extra-actions');
+    if (extraActions && user && user.role === 'citizen' && workflowMeta.isPublic && entity.entityType?.name !== 'Civic Campaign') {
+      extraActions.innerHTML = `
+        <a href="/meme/studio/${entity.entity_id}" class="btn btn-secondary" style="display:inline-flex; align-items:center; gap:6px; font-weight:700; border-color:#f59e0b; color:#d97706; background:#fffbeb;">
+          <span>⚡</span> Create Civic Meme
+        </a>
+      `;
     }
     renderContent(document.getElementById('detail-content'), entity, values, audit, lineage, workflowMeta, moduleReports, user);
   } catch (err) {

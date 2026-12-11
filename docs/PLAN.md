@@ -234,6 +234,8 @@ Tier 1 and Tier 2 are roughly three working days in small slices. If time runs s
 
 ## Known limitations
 
+- **Civic memes (found 11 Dec, not fixed):** (1) No moderation screen: the API has `GET /meme/campaigns` and `POST /meme/campaigns/:id/transition` for coordinators, but no page uses them, and the coordinator home page's "Civic Buzz review" link (`/buzz?tab=review`) opens the public feed. Submitted memes cannot be published from the app. (2) Meme categories (`services/memeConfig.js`: potholes, garbage…) never match Grievance categories (Infrastructure, Sanitation…), so `/meme/my-issues` and `/meme/eligibility` reject every real record and "Create Civic Meme" on a record opens an unlinked studio. Since 11 Dec the button is shown only to citizens on public records, and staff opening the studio are told it is for citizens.
+
 From `docs/READINESS_REVIEW.md` (bug numbers are the review's). These are known and deliberately not fixed before the demo.
 
 | Review bug | Limitation | What it means in practice |

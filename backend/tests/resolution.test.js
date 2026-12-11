@@ -176,6 +176,15 @@ describe('Resolution steps — work started, fixed, confirmed or reopened', () =
     const e = await makeApproved();
     await move(coord, e, 'in_progress');
 
+    // The record page learns it from the server (it shows "Create Civic Meme" to citizens only then).
+    const wf = await request(app).get(`/entities/${e.entity_id}/workflow`).set(CSRF).set(owner.headers);
+    expect(wf.body.data.isPublic).toBe(true);
+    const notYet = await prisma.entity.create({
+      data: { entity_type_id: grievanceTypeId, owner_user_id: owner.user.user_id, name: `${tag} verified only`, area: WARD, status: 'coordinator_approved' },
+    });
+    const wfNotYet = await request(app).get(`/entities/${notYet.entity_id}/workflow`).set(CSRF).set(owner.headers);
+    expect(wfNotYet.body.data.isPublic).toBe(false);
+
     const edit = await request(app).put(`/entities/${e.entity_id}`).set(CSRF).set(coord.headers).send({ name: `${tag} renamed` });
     expect(edit.status).toBe(409);
 
