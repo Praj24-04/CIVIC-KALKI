@@ -20,6 +20,7 @@ const prisma = require('../db');
 const aiClient = require('./aiClient');
 const { getWorkflowMasterRules, validateWorkflowTransition } = require('./workflowEngine');
 const { isPrivateField, STAFF_ROLES } = require('./entityAccess');
+const { NOTE_REQUIRED_STATUSES } = require('../constants/statuses');
 
 const PROMPT_VERSION = 'case-brief/v1';
 const RULES_VERSION = 'case-rules/v1';
@@ -288,7 +289,9 @@ function suggestAction({ allowed, checklist, flags }) {
   }
   const required = checklist.filter((i) => i.required);
   const missing = required.filter((i) => !i.present);
-  const forward = allowed.find((t) => t !== 'rejected');
+  // A forward step that needs a note in the person's own words ("what was done
+  // to fix it") is never suggested: a rule cannot write that note.
+  const forward = allowed.find((t) => t !== 'rejected' && !NOTE_REQUIRED_STATUSES.includes(t));
   const canReject = allowed.includes('rejected');
 
   if (missing.length && canReject) {

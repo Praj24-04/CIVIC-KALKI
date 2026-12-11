@@ -23,6 +23,7 @@ const express = require('express');
 const router = express.Router();
 const path = require('path');
 const fs = require('fs');
+const { isAfterApproval } = require('../services/publicStages');
 const multer = require('multer');
 const sharp = require('sharp');
 const UPLOAD_DIR = path.join(__dirname, '..', 'campaign_uploads');
@@ -161,7 +162,8 @@ async function checkEligibility(issueId) {
 
   if (!issue) return { eligible: false, reason: 'Issue not found.', templateTypes: [] };
 
-  if (!PUBLICLY_VISIBLE_STATUSES.includes(issue.status || '')) {
+  // Approved, or a later step in its module's workflow (work started, fixed…).
+  if (!PUBLICLY_VISIBLE_STATUSES.includes(issue.status || '') && !isAfterApproval(issue)) {
     return {
       eligible: false,
       reason: 'This issue has not yet been verified and approved. Memes can only be created for publicly visible issues.',

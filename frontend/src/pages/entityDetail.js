@@ -88,21 +88,26 @@ function renderContent(container, entity, values, audit, lineage, workflowMeta, 
   const capability = getCapabilityPresentation(entity.entityType);
 
   // Workflow progress step diagram
+  // Modules whose workflow goes on after approval also show the resolution steps.
   const steps = ['draft', 'submitted', 'coordinator_approved', 'approved'];
-  const currentIndex = steps.indexOf(entity.status) !== -1 ? steps.indexOf(entity.status) : -1;
+  if (workflowMeta.hasResolutionSteps) steps.push('in_progress', 'resolved', 'closed');
+  const lastStep = steps[steps.length - 1];
+  // A reopened record is back at "in progress".
+  const stepStatus = entity.status === 'reopened' ? 'in_progress' : entity.status;
+  const currentIndex = steps.indexOf(stepStatus);
   const isRejected = entity.status === 'rejected';
   
   let workflowHTML = '<div class="workflow-steps mt-4 mb-2">';
   steps.forEach((step, idx) => {
-    const isDone = idx < currentIndex || (idx === currentIndex && !isRejected && entity.status === 'approved');
-    const isCurrent = idx === currentIndex && entity.status !== 'approved';
+    const isDone = idx < currentIndex || (idx === currentIndex && !isRejected && stepStatus === lastStep);
+    const isCurrent = idx === currentIndex && stepStatus !== lastStep;
     const classStr = isRejected && idx === currentIndex ? 'rejected' : (isDone ? 'done' : (isCurrent ? 'current' : ''));
     
     workflowHTML += `
       <div class="workflow-step">
         <div class="workflow-step-node">
           <div class="workflow-step-circle ${classStr}">${idx + 1}</div>
-          <div class="workflow-step-label mt-1">${formatStepName(step)}</div>
+          <div class="workflow-step-label mt-1">${step === 'in_progress' && entity.status === 'reopened' ? 'Reopened' : formatStepName(step)}</div>
         </div>
         ${idx < steps.length - 1 ? `<div class="workflow-step-connector ${isDone ? 'done' : ''}"></div>` : ''}
       </div>
@@ -407,7 +412,8 @@ function renderDynamicActions(entity, allowedTransitions, user) {
       if (!target || seenTargets.has(target)) return;
       seenTargets.add(target);
 
-      const isReject = target === 'rejected';
+      const isReject = target === 'rejected' || target === 'reopened';
+      const needsNote = Boolean(NOTE_PROMPTS[target]);
       const label = formatActionLabel(currentStatus, target);
       const btnClass = isReject ? 'btn-danger' : 'btn-primary';
 
@@ -415,7 +421,7 @@ function renderDynamicActions(entity, allowedTransitions, user) {
         <button class="btn ${btnClass} btn-full wf-action-btn mt-2" 
           data-to="${escapeHtml(target)}" 
           data-label="${escapeHtml(label)}"
-          data-reason="${isReject ? 'true' : 'false'}">
+          data-reason="${needsNote ? 'true' : 'false'}">
           ${escapeHtml(label)}
         </button>
       `);
@@ -456,6 +462,38 @@ function renderDynamicActions(entity, allowedTransitions, user) {
   return actions.join('');
 }
 
+// Steps that need a note, and how the note is asked for. The server refuses
+// these steps without one (constants/statuses.js NOTE_REQUIRED_STATUSES).
+const NOTE_PROMPTS = {
+  rejected: {
+    title: 'Provide Reason for Rejection',
+    label: 'Reason for Rejection',
+    placeholder: 'Please state rationale for rejecting this case...',
+    hint: 'The citizen sees this reason.',
+    confirm: 'Confirm Rejection',
+    missing: 'Reason is required for rejection',
+    danger: true,
+  },
+  resolved: {
+    title: 'Mark as Fixed',
+    label: 'What was done to fix it?',
+    placeholder: 'For example: pothole filled and the road resurfaced on 12 Dec.',
+    hint: 'The citizen who reported it sees this note and is asked to confirm the fix.',
+    confirm: 'Mark as Fixed',
+    missing: 'Say what was done to fix it',
+    danger: false,
+  },
+  reopened: {
+    title: 'Not Fixed: Reopen',
+    label: 'What is still wrong?',
+    placeholder: 'For example: the pothole was filled but has opened up again.',
+    hint: 'The request goes back to the team with your note.',
+    confirm: 'Reopen Request',
+    missing: 'Say what is still wrong',
+    danger: true,
+  },
+};
+
 function formatActionLabel(from, to) {
   const normTo = String(to || '').toLowerCase();
   const normFrom = String(from || '').toLowerCase();
@@ -467,6 +505,10 @@ function formatActionLabel(from, to) {
   if (normFrom === 'coordinator_approved' && normTo === 'approved') return 'Executive Approval (Director)';
   if (normFrom === 'verified' && normTo === 'approved') return 'Executive Approval (Director)';
   if (normTo === 'rejected') return 'Reject Request';
+  if (normTo === 'in_progress') return 'Start Work';
+  if (normTo === 'resolved') return 'Mark as Fixed';
+  if (normTo === 'closed') return 'Yes, It Is Fixed';
+  if (normTo === 'reopened') return 'Not Fixed: Reopen';
   return `Transition to ${to}`;
 }
 
@@ -477,6 +519,9 @@ function formatStepName(step) {
   if (step === 'verified') return 'Verified';
   if (step === 'approved') return 'Approved';
   if (step === 'rejected') return 'Rejected';
+  if (step === 'in_progress') return 'In Progress';
+  if (step === 'resolved') return 'Fixed';
+  if (step === 'closed') return 'Closed';
   return step;
 }
 
@@ -493,17 +538,19 @@ function attachActionListeners(entityId) {
     }
 
     if (needsReason) {
+      const prompt = NOTE_PROMPTS[toStatus] || NOTE_PROMPTS.rejected;
       showModal({
-        title: 'Provide Reason for Rejection',
+        title: prompt.title,
         content: `
           <div class="form-group mb-4">
-            <label class="form-label" for="action-reason">Reason for Rejection <span class="required">*</span></label>
-            <textarea id="action-reason" class="form-control" rows="3" placeholder="Please state rationale for rejecting this case..." required></textarea>
+            <label class="form-label" for="action-reason">${escapeHtml(prompt.label)} <span class="required">*</span></label>
+            <textarea id="action-reason" class="form-control" rows="3" placeholder="${escapeHtml(prompt.placeholder)}" required></textarea>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">${escapeHtml(prompt.hint)}</div>
           </div>
         `,
         footer: `
           <button class="btn btn-ghost" id="cancel-modal-btn">Cancel</button>
-          <button class="btn btn-danger" id="confirm-action-btn">Confirm Rejection</button>
+          <button class="btn ${prompt.danger ? 'btn-danger' : 'btn-primary'}" id="confirm-action-btn">${escapeHtml(prompt.confirm)}</button>
         `,
         onClose: () => {}
       });
@@ -512,7 +559,7 @@ function attachActionListeners(entityId) {
       document.getElementById('confirm-action-btn').addEventListener('click', async () => {
         const reason = document.getElementById('action-reason').value.trim();
         if (!reason) {
-          toastError('Reason is required for rejection');
+          toastError(prompt.missing);
           return;
         }
         closeModal();

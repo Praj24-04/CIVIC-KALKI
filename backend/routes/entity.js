@@ -22,7 +22,8 @@ const { executeWorkflowTransition, getWorkflowMasterRules, validateWorkflowTrans
 const { applyLocationVisibility, applyLocationVisibilityMany } = require('../services/locationVisibility');
 const prisma = require('../db');
 const { getNotificationFeed } = require('../services/notificationFeed');
-const { assertCanWriteEntity, diffChanges, writeAudit, assertOwnerOrStaff, viewerLevel, redactOwnerForViewer, ownerSelectFor, isPublicStatus, PUBLIC_STATUS, STAFF_ROLES } = require('../services/entityAccess');
+const { assertCanWriteEntity, diffChanges, writeAudit, assertOwnerOrStaff, viewerLevel, redactOwnerForViewer, ownerSelectFor, STAFF_ROLES } = require('../services/entityAccess');
+const { afterApprovalWhere } = require('../services/publicStages');
 
 // Largest page a client may ask for.
 const MAX_PAGE_SIZE = 100;
@@ -415,9 +416,13 @@ router.get('/', async (req, res, next) => {
       where.area = String(req.query.area).trim();
     }
 
-    // Anonymous visitors see approved records only, whatever status they ask for
+    // Anonymous visitors see public records only (approved or past it). A status
+    // they ask for narrows that; anything else is ignored.
     if (!req.user) {
-      where.status = { equals: PUBLIC_STATUS, mode: 'insensitive' };
+      const asked = typeof where.status === 'string' ? where.status.toLowerCase() : '';
+      delete where.status;
+      where.AND = [...(where.AND || []), afterApprovalWhere()];
+      if (asked) where.AND.push({ status: { equals: asked, mode: 'insensitive' } });
     }
 
     // Coordinators list the records that are theirs to handle: an area coordinator
@@ -429,7 +434,7 @@ router.get('/', async (req, res, next) => {
       if (ward) where.area = ward;
       else where.entity_id = -1;
     } else if (req.user && req.user.role === 'coordinator_general') {
-      where.AND = [{ OR: [{ area: null }, { area: '' }, { area: { equals: 'unassigned', mode: 'insensitive' } }] }];
+      where.AND = [...(where.AND || []), { OR: [{ area: null }, { area: '' }, { area: { equals: 'unassigned', mode: 'insensitive' } }] }];
     }
 
     // Citizens can strictly only view entities initiated by themselves
@@ -551,7 +556,7 @@ router.get('/nearby', async (req, res, next) => {
         entityType: {
           location_visibility: 'public_when_approved',
         },
-        status: { equals: 'approved', mode: 'insensitive' },
+        AND: [afterApprovalWhere()],
         latitude: {
           not: null,
           gte: minLat,
@@ -962,6 +967,8 @@ router.get('/:id/workflow', verifyToken, async (req, res, next) => {
         entityTypeId: entity.entity_type_id,
         isMetadataDriven: rules.length > 0,
         configuredRulesCount: rules.length,
+        // The module's workflow goes on after approval (work started → resolved → closed).
+        hasResolutionSteps: rules.some((r) => String(r.trigger || '').trim().toLowerCase() === 'approved'),
         allowedTransitions: allowed,
       },
     });

@@ -65,7 +65,28 @@ Date: 11 Nov 2026. Deadline: **Sat 14 Nov 2026**. Evidence for every item is in 
 | — | Civic assistant on LangGraph, slice G5 (test run) | **Script done** 30 Nov: `npm run assistant:eval` runs ten scripted citizen conversations (everyday words, Hinglish, own words for a choice, a neighbourhood not on the list, topic only, and five multi-job or typo cases) through the graph with Gemini (if `.env` has a key), and prints and saves a results table (`backend/eval-results/`, not committed). Reports stop at the summary card and escalations are answered "no": checked that a run adds no records, history or audit rows. Rules-only baseline here: 10 of 10, median reply 13 ms. **The Gemini run is still to be done on the team's laptop** |
 | — | G5 first Gemini run, and fixes from it | **Done** 30 Nov, team laptop: 10 of 10 passed with Gemini + OpenStreetMap, but Gemini was mostly unavailable (`gemini-3.5-flash-lite` busy; the fallback model answered 429 "exceeded your current quota" from conversation 4), so most replies came from the rules; Gemini's effect is not measured yet. Bugs it found, fixed: (1) Hinglish "paani nahi aa **raha**" filed under the town Raha: with a long place list, names shorter than 6 letters are taken only from an answer to "which area?"; (2) "karvenagar" again became the Karvenagar Flyover (OpenStreetMap writes "Karve Nagar"): when Nominatim finds only a road or building, Photon is asked for the area and its answer is used if it matches the spelling; a title names the area a road sits in, not the road; (3) long rule titles lose a trailing duration ("…in our lane for a week and it stinks" → "…in our lane"); short ones keep it. Test script: an "AI failures" column and `--pause=N` between conversations. **Rerun with Gemini after its quota resets** |
 | — | First login after `npm run dev` failed | **Done** 11 Dec, by request. Cause: `npm run dev` started Vite and printed the URL at once, while the backend could take seconds to load; a login in that gap reached no backend, the Vite proxy answered an empty 500 and the page said "Invalid server response". `scripts/dev.js` now starts the frontend only after the backend answers `/health`. A response without JSON now says "Cannot reach the CIVIC-KALKI server" instead (`frontend/src/api.js`). Backend tests pass |
+| — | Resolution steps after approval (R-FIX) | **Done** 11 Dec, by request: Grievance goes on after approval (start work → fixed with a note → citizen confirms or reopens). See "Resolution steps" |
 | 3 | Remaining Should/Could items (F2, B3, B4, M1, G2, B5, B6, F1), V2 3D columns | On hold until the review findings are decided |
+
+## Resolution steps (R-FIX, agreed 11 Dec)
+
+Problem: a Grievance ends at "approved". Nobody records that the work was done, and the citizen cannot say whether it was fixed.
+
+Plan, as WorkflowMaster rows for Grievance (no new tables, pages or controllers):
+
+| From | To | Who | Note |
+|---|---|---|---|
+| approved | in_progress | coordinator_area, coordinator_general | |
+| in_progress | resolved | coordinator_area, coordinator_general | required: what was done |
+| resolved | closed | citizen (owner) | |
+| resolved | reopened | citizen (owner) | required: what is still wrong |
+| reopened | in_progress, resolved | coordinator_area, coordinator_general | resolved needs a note |
+
+Engine changes, justified: "approved" was hard-coded as terminal, so the rows above could never run; now the configured rows decide. A note is required for `rejected`, `resolved` and `reopened`, enforced server-side. Records at a step after approval stay public (public list, map, location, meme eligibility) and locked, and escalation is not offered for them. "After approval" is worked out per module from its own WorkflowMaster rows (`services/publicStages.js`, reloaded before each request), not from status names: Donation Transaction also ends at `closed` but is never approved, so it stays private. A name list would have published it; an existing test caught that. `npm run assistant:upgrade` adds the rows to an existing database.
+
+**Done 11 Dec.** Checked in the browser end to end on record #22 (coordinator verifies, director approves, coordinator starts work and marks it fixed with a note, citizen confirms). New `tests/resolution.test.js`; all backend tests pass. The bell's text still uses raw status names ("in_progress" → "resolved"), and the citizen reads the fix note in the Activity log tab.
+
+Not in this slice: proof photo on "resolved", auto-close when the citizen does not answer, resolution steps for other modules and the Module Builder.
 
 ## Tier 1 — correctness and a demo that cannot fail
 

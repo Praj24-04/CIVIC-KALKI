@@ -78,6 +78,14 @@ app.get('/health', (_req, res) => {
   res.json({ success: true, message: 'CIVIC-KALKI API is running.' });
 });
 
+// ── Which statuses follow approval, per module (services/publicStages.js) ──
+// Reloaded from WorkflowMaster before each request, so a deployed module or an
+// added workflow step counts at once. After /health, which needs no database.
+const publicStages = require('./services/publicStages');
+app.use((_req, _res, next) => {
+  publicStages.refresh().then(() => next(), next);
+});
+
 // ── Route mounting ──
 app.use('/auth', authRoutes);
 app.use('/admin', adminRoutes);

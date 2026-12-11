@@ -229,6 +229,9 @@ export function formatStatusLabel(status) {
     case 'escalated':           return 'Escalated (With the Director)';
     case 'verified':            return 'Verified';
     case 'approved':            return 'Approved & Active';
+    case 'in_progress':         return 'In Progress (Work Under Way)';
+    case 'resolved':            return 'Fixed (Awaiting Citizen Confirmation)';
+    case 'reopened':            return 'Reopened (Not Fixed)';
     case 'rejected':            return 'Rejected';
     case 'closed':              return 'Closed';
     default:

@@ -468,7 +468,11 @@ const STATUS_WORDS = {
   draft: 'saved, not sent yet',
   submitted: 'received, waiting for review',
   coordinator_approved: 'checked, waiting for final approval',
-  approved: 'approved',
+  approved: 'approved, waiting for work to start',
+  in_progress: 'being worked on',
+  resolved: 'marked as fixed; please open it and confirm whether it is',
+  reopened: 'reopened, back with the team',
+  closed: 'fixed and closed',
   rejected: 'not accepted',
 };
 const plainStatus = (s) => STATUS_WORDS[String(s || '').toLowerCase()] || String(s || 'in progress').replace(/_/g, ' ');
