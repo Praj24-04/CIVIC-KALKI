@@ -11,6 +11,7 @@ import { getCapabilityPresentation, capabilityIcon, formatStatusLabel } from '..
 import { renderAgentChatBar, attachAgentChatBarEvents } from '../components/AgentChatBar.js';
 import { renderCivicBuzzCardHtml, initCivicBuzzCarousel } from '../components/CivicBuzzCarousel.js';
 import { mountWardActivity } from '../components/wardActivity.js';
+import { icon, chipIcon } from '../components/icons.js';
 
 // A reply the assistant already wrote in the citizen's language is left alone by
 // the page translator (it would otherwise translate it a second time).
@@ -337,7 +338,7 @@ async function renderCitizenDash(container, user, metaData) {
           <div class="ck-location-bar" id="ck-location-bar" style="display:none;">
             <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="flex-shrink:0;color:var(--primary);"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
             <span id="ck-location-bar-text" style="font-size:0.88rem;">Allow location for better results near you</span>
-            <button type="button" id="ck-location-grant-btn" class="ck-location-grant-btn" style="font-size:0.84rem;">📍 Use my location</button>
+            <button type="button" id="ck-location-grant-btn" class="ck-location-grant-btn" style="font-size:0.84rem;">${icon('location', { size: 14 })} Use my location</button>
             <button type="button" id="ck-location-dismiss-btn" class="ck-location-dismiss-btn" title="Dismiss" aria-label="Dismiss location bar">×</button>
           </div>
           
@@ -406,28 +407,28 @@ async function renderCitizenDash(container, user, metaData) {
           <!-- Chips including Contribute / Volunteer and Understand an issue -->
           <div class="ck-dark-suggestions" id="ck-dark-suggestions">
             <span class="ck-dark-chip" data-text="garbage not collected near FC road for 4 days">
-              🗑️ Garbage complaint
+              ${icon('garbage')} Garbage complaint
             </span>
             <span class="ck-dark-chip" data-text="streetlights are completely broken and dark on our lane">
-              💡 Broken streetlights
+              ${icon('streetlight')} Broken streetlights
             </span>
             <span class="ck-dark-chip" data-text="deep dangerous pothole damaged vehicles on the main road">
-              💥 Road pothole
+              ${icon('pothole')} Road pothole
             </span>
             <span class="ck-dark-chip" data-text="clean water pipeline leaking heavily onto the street">
-              🚰 Water pipe leak
+              ${icon('water')} Water pipe leak
             </span>
             <span class="ck-dark-chip" data-text="I want to start a community cleanliness and greening drive">
-              🌿 Start an initiative
+              ${icon('initiative')} Start an initiative
             </span>
             <span class="ck-dark-chip" data-text="I want to contribute skills or volunteer">
-              🤝 Contribute / Volunteer
+              ${icon('volunteer')} Contribute / Volunteer
             </span>
             <span class="ck-dark-chip" data-text="I want to understand municipal bylaws and civic issues">
-              📖 Understand an issue
+              ${icon('learn')} Understand an issue
             </span>
             <span class="ck-dark-chip" data-text="what is happening with my requests">
-              📋 Check my status
+              ${icon('status')} Check my status
             </span>
           </div>
 
@@ -552,7 +553,7 @@ function _attachCitizenCockpitEvents(user, myItems) {
     // Update banner to show granted state briefly then hide
     if (locationBar) {
       locationBar.classList.add('ck-location-active');
-      if (locationBarText) locationBarText.textContent = `📍 Location: ${loc.area}`;
+      if (locationBarText) locationBarText.innerHTML = `${icon('location', { size: 14 })} Location: ${escapeHtml(loc.area)}`;
       if (locationGrantBtn) locationGrantBtn.style.display = 'none';
       if (locationDismBtn) locationDismBtn.style.display = 'none';
       setTimeout(() => { locationBar.style.display = 'none'; }, 3000);
@@ -570,7 +571,7 @@ function _attachCitizenCockpitEvents(user, myItems) {
   }
 
   locationGrantBtn?.addEventListener('click', async () => {
-    if (locationGrantBtn) locationGrantBtn.textContent = '⏳ Detecting…';
+    if (locationGrantBtn) locationGrantBtn.innerHTML = `${icon('loading', { size: 14, spin: true })} Detecting…`;
     if (locationGrantBtn) locationGrantBtn.disabled = true;
     try {
       const loc = await requestLocation();
@@ -646,7 +647,7 @@ function _attachCitizenCockpitEvents(user, myItems) {
     previewBar.style.display = 'flex';
     previewBar.innerHTML = `
       <div class="ck-dark-file-chip">
-        ${isImage ? `<img src="${previewUrl}" class="ck-dark-file-thumb" alt="Preview"/>` : '<span>📄</span>'}
+        ${isImage ? `<img src="${previewUrl}" class="ck-dark-file-thumb" alt="Preview"/>` : `<span>${icon('file')}</span>`}
         <span><strong>${escapeHtml(pendingFile.name)}</strong> (${sizeStr})</span>
         <button type="button" id="ck-dark-remove-file" class="ck-dark-file-remove" title="Remove attachment">&times;</button>
       </div>
@@ -721,7 +722,7 @@ function _attachCitizenCockpitEvents(user, myItems) {
           <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">
             <img src="${escapeHtml(attachmentMeta.previewUrl)}" class="ck-dark-user-img" alt="Proof" />
             <div style="font-size:0.75rem;">
-              <div>📷 <strong>${escapeHtml(attachmentMeta.name)}</strong></div>
+              <div>${icon('photo', { size: 13 })} <strong>${escapeHtml(attachmentMeta.name)}</strong></div>
               <div style="opacity:0.8;">${escapeHtml(attachmentMeta.sizeStr)}</div>
             </div>
           </div>
@@ -729,7 +730,7 @@ function _attachCitizenCockpitEvents(user, myItems) {
       } else {
         attachmentHtml = `
           <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px; font-size:0.75rem;">
-            <span>📄</span>
+            <span>${icon('file')}</span>
             <div><strong>${escapeHtml(attachmentMeta.name)}</strong> (${escapeHtml(attachmentMeta.sizeStr)})</div>
           </div>
         `;
@@ -952,7 +953,7 @@ function _attachCitizenCockpitEvents(user, myItems) {
         }, 50);
       } else {
         const chips = Array.isArray(data.options) && data.options.length
-          ? `<div class="assist-chips assist-chips-dark" role="group" aria-label="Suggested answers">${data.options.map((o) => `<button type="button" class="assist-chip" data-reply="${escapeHtml(o.value)}">${escapeHtml(o.label)}</button>`).join('')}</div>`
+          ? `<div class="assist-chips assist-chips-dark" role="group" aria-label="Suggested answers">${data.options.map((o) => `<button type="button" class="assist-chip" data-reply="${escapeHtml(o.value)}">${chipIcon(o.value, { size: 14 })}${escapeHtml(o.label)}</button>`).join('')}</div>`
           : '';
         appendThreadHtml(inReplyLanguage(data, renderAgentBubble(data.text || 'Tell me a little more.') + chips));
       }

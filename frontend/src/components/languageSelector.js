@@ -1,3 +1,4 @@
+import { icon } from './icons.js';
 /**
  * CIVIC-KALKI — Dedicated Multilingual Translation Tool
  * Integrates directly with the backend translation API (/api/translate)
@@ -365,7 +366,7 @@ export function renderLanguageSelector(options = {}) {
             </svg>
             <span>Choose Language (भारतीय भाषाएं)</span>
           </div>
-          <span class="lang-count-badge">🇮🇳 Indian Languages</span>
+          <span class="lang-count-badge">${icon('languages', { size: 12 })} Indian Languages</span>
         </div>
 
         <!-- Search Bar with region search -->

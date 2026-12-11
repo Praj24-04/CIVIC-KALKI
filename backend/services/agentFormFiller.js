@@ -461,8 +461,8 @@ const PHOTO_QUESTION = 'Do you have a photo of it? A picture helps the team see 
 // Words a reworded question must still contain to be about the same thing.
 const PLACE_WORDS = ['where', 'landmark', 'street', 'spot', 'location', 'exactly', 'road', 'near'];
 const PHOTO_WORDS = ['photo', 'picture', 'image'];
-const PLACE_CHIPS = [{ label: '📍 Use where I am', value: '__share_location' }, { label: 'Skip', value: 'skip' }];
-const PHOTO_CHIPS = [{ label: '📷 Add a photo', value: '__attach_photo' }, { label: 'No photo', value: 'no photo' }];
+const PLACE_CHIPS = [{ label: 'Use where I am', value: '__share_location' }, { label: 'Skip', value: 'skip' }];
+const PHOTO_CHIPS = [{ label: 'Add a photo', value: '__attach_photo' }, { label: 'No photo', value: 'no photo' }];
 const SKIP = /^(skip|no|nope|none|nothing|no photo|no photos|no picture|not now|later|i don t have (one|any|a photo)|dont have (one|any)|don t have (one|any)|i don t know|not sure|n a)$/;
 const HERE = /(__share_location|share location|where i am|right here|it s here|this spot|my location|current location)/;
 
