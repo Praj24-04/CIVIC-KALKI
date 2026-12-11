@@ -108,12 +108,15 @@ export async function renderEntities(params = {}, searchParams = null) {
         <h1 id="entities-header-title">${escapeHtml(pageTitleText)}</h1>
         <p id="entities-header-subtitle">${escapeHtml(pageSubtitleText)}</p>
       </div>
+      ${isCitizen ? `
+      <!-- Only citizens file records: every module's workflow lets only the citizen
+           send a draft (draft → submitted), so for staff this would be a dead end. -->
       <div class="page-header-actions">
         <a href="/entities/new${currentParams.entity_type_id ? `?entity_type_id=${currentParams.entity_type_id}` : ''}" class="btn btn-primary" style="display:inline-flex; align-items:center; gap:6px; background:var(--primary); border-color:var(--primary);">
           <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
           ${isInitiativeQuery ? 'Start New Initiative' : 'Start Civic Action'}
         </a>
-      </div>
+      </div>` : ''}
     </div>
 
     ${isCitizen && !isInitiativeQuery ? `
@@ -235,16 +238,16 @@ async function loadEntities() {
           <p style="font-size:0.875rem; color:var(--text-muted); max-width:420px; margin:0 auto 20px;">
             ${isCitizen 
               ? 'You have not initiated any civic cases, reports, or applications yet. Start a new civic action to get started.'
-              : 'No civic cases match your filter. Try adjusting your query or starting a new civic action.'}
+              : 'No civic cases match your filter. Try adjusting your query.'}
           </p>
           <div style="display:flex; gap:12px; justify-content:center;">
             ${(currentParams.status || currentParams.entity_type_id || currentParams.name) ? `
               <a href="/entities" class="btn btn-secondary">Clear Filters</a>
             ` : ''}
-            <a href="/entities/new${currentParams.entity_type_id ? `?entity_type_id=${currentParams.entity_type_id}` : ''}" class="btn btn-primary" style="display:inline-flex; align-items:center; gap:6px;">
+            ${isCitizen ? `<a href="/entities/new${currentParams.entity_type_id ? `?entity_type_id=${currentParams.entity_type_id}` : ''}" class="btn btn-primary" style="display:inline-flex; align-items:center; gap:6px;">
               <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
               Start Civic Action
-            </a>
+            </a>` : ''}
           </div>
         </div>
       `;
