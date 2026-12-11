@@ -114,7 +114,7 @@ function renderCapabilityDirectory(container, entityTypes) {
           <a href="/entities?entity_type_id=${t.entity_type_id}" class="btn btn-secondary" style="flex:1; text-align:center; font-size:0.85rem;">
             Explore Cases
           </a>
-          ${getUser()?.role === 'citizen' ? `<a href="/entities/new?entity_type_id=${t.entity_type_id}" class="btn btn-translucent-orange" style="flex:1; text-align:center; font-size:0.85rem;">
+          ${t.can_start ? `<a href="/entities/new?entity_type_id=${t.entity_type_id}" class="btn btn-translucent-orange" style="flex:1; text-align:center; font-size:0.85rem;">
             ${escapeHtml(pres.actionLabel)} →
           </a>` : ''}
         </div>

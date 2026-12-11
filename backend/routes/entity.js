@@ -153,8 +153,23 @@ router.get('/entity-types', async (req, res, next) => {
   try {
     const types = await prisma.entityType.findMany({
       orderBy: { entity_type_id: 'asc' },
+      include: {
+        workflowMasters: { where: { trigger: { equals: 'draft', mode: 'insensitive' } }, select: { stage: true, action: true } },
+        _count: { select: { formMasters: true } },
+      },
     });
-    return res.status(200).json({ success: true, data: types });
+    // can_start: may this caller file a record of this module? Only when the module
+    // has a form and its workflow lets the caller's role send a draft on
+    // (draft → …, not "deleted"). Civic Campaign is filed through Civic Buzz only
+    // (POST /entities refuses it). Signed-out callers start nothing.
+    const role = String(req.user?.role || '').toLowerCase();
+    const data = types.map(({ workflowMasters, _count, ...type }) => ({
+      ...type,
+      can_start: Boolean(role) && type.name !== 'Civic Campaign' && _count.formMasters > 0
+        && workflowMasters.some((w) => String(w.action || '').trim().toLowerCase() !== 'deleted'
+          && String(w.stage || '').split(',').map((x) => x.trim().toLowerCase()).includes(role)),
+    }));
+    return res.status(200).json({ success: true, data });
   } catch (err) {
     return next(err);
   }
