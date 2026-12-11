@@ -7,6 +7,7 @@ import { navigate } from '../router.js';
 import { getCapabilityPresentation, formatStatusLabel } from '../utils/terminology.js';
 import { renderReadOnlyMapHTML, initReadOnlyMaps } from '../components/ReadOnlyMap.js';
 import { openBuzzCreateModal } from '../components/CivicBuzzModal.js';
+import { icon } from '../components/icons.js';
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, c =>
@@ -74,7 +75,7 @@ export async function renderEntityDetail({ id }) {
     if (extraActions && user && user.role === 'citizen' && workflowMeta.isPublic && entity.entityType?.name !== 'Civic Campaign') {
       extraActions.innerHTML = `
         <button type="button" id="create-civic-meme-btn" class="btn btn-secondary" style="display:inline-flex; align-items:center; gap:6px; font-weight:700; border-color:#f59e0b; color:#d97706; background:#fffbeb;">
-          <span>⚡</span> Create Civic Meme
+          ${icon('zap', { size: 16 })} Create Civic Meme
         </button>
       `;
       document.getElementById('create-civic-meme-btn').addEventListener('click', () => {
@@ -789,19 +790,19 @@ function caseVerdict(panel, entity) {
   const s = panel.suggestion;
   const missing = panel.checklist.filter((i) => i.required && !i.present);
   if (!s) {
-    return { tone: 'idle', icon: '•', title: 'No action for you right now', detail: panel.suggestion_none_reason || 'No rule points to a single action.' };
+    return { tone: 'idle', icon: icon('dot', { size: 14, strokeWidth: 2.5 }), title: 'No action for you right now', detail: panel.suggestion_none_reason || 'No rule points to a single action.' };
   }
   if (s.outcome === 'dismissed') {
     return { tone: 'idle', icon: '•', title: 'Suggestion dismissed', detail: 'All workflow actions are still available in the actions box.' };
   }
   const label = formatActionLabel(entity.status, s.to_status);
   if (s.to_status === 'rejected') {
-    return { tone: 'stop', icon: '!', title: `${plural(missing.length || 1, 'required item')} missing`, detail: s.reason, label };
+    return { tone: 'stop', icon: icon('alertCircle', { size: 18, strokeWidth: 2.5 }), title: `${plural(missing.length || 1, 'required item')} missing`, detail: s.reason, label };
   }
   if (panel.flags.length) {
-    return { tone: 'review', icon: '?', title: `Complete, but ${plural(panel.flags.length, 'flag')} to check`, detail: s.reason, label };
+    return { tone: 'review', icon: icon('help', { size: 18, strokeWidth: 2.5 }), title: `Complete, but ${plural(panel.flags.length, 'flag')} to check`, detail: s.reason, label };
   }
-  return { tone: 'go', icon: '✓', title: 'Complete and ready', detail: s.reason, label };
+  return { tone: 'go', icon: icon('check', { size: 18, strokeWidth: 2.5 }), title: 'Complete and ready', detail: s.reason, label };
 }
 
 function renderCasePanel(panel, entity) {
@@ -853,7 +854,7 @@ function renderCasePanel(panel, entity) {
   const items = [...panel.checklist].sort((a, b) => order(a) - order(b));
   const itemRow = (i) => {
     const state = i.present ? 'ok' : (i.required ? 'miss' : 'opt');
-    const mark = i.present ? '✓' : (i.required ? '✕' : '–');
+    const mark = icon(i.present ? 'check' : (i.required ? 'close' : 'minus'), { size: 14, strokeWidth: 2.5 });
     const meta = [
       i.kind === 'document' ? (i.present && i.count ? plural(i.count, 'file') : 'document') : null,
       i.required ? null : 'optional',

@@ -382,7 +382,7 @@ export function renderLanguageSelector(options = {}) {
             autocomplete="off"
             spellcheck="false"
           />
-          <button type="button" class="lang-search-clear hidden" id="${idPrefix}-lang-clear" aria-label="Clear search">✕</button>
+          <button type="button" class="lang-search-clear hidden" id="${idPrefix}-lang-clear" aria-label="Clear search">${icon('close', { size: 14 })}</button>
         </div>
 
         <!-- Quick Select Chips for Major Indian Languages -->

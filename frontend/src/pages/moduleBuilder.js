@@ -3,6 +3,20 @@ import { renderLayout, attachLayoutEvents } from '../components/layout.js';
 import { entities as apiEntities, forms as apiForms, moduleBuilder as apiModuleBuilder } from '../api.js';
 import { toastError, toastSuccess } from '../components/toast.js';
 import { navigate } from '../router.js';
+import { icon } from '../components/icons.js';
+import { capabilityIcon } from '../utils/terminology.js';
+
+// Module icon choices: keys of the module icons the rest of the app draws
+// (utils/terminology.js capabilityIcon), so the preview matches the Modules page.
+const MODULE_ICON_CHOICES = [
+  ['survey', 'Form / Registration'],
+  ['feedback', 'Notice / Alert'],
+  ['charter', 'Governance / Policy'],
+  ['employment', 'Employment / Exchange'],
+  ['volunteer', 'Volunteer / Community'],
+  ['park', 'Parks / Environment'],
+  ['legacy', 'Infrastructure'],
+];
 
 function escapeHtml(str) {
   if (!str) return '';
@@ -19,7 +33,7 @@ let state = {
   basics: {
     name: '',
     description: '',
-    icon: '📋',
+    icon: 'survey',
     domain_id: 1,
   },
   form: {
@@ -224,13 +238,7 @@ function renderStep1() {
             <div class="form-group" style="flex:1;">
               <label class="form-label">Icon Identifier</label>
               <select id="module-icon" class="form-control">
-                <option value="📋" ${state.basics.icon === '📋' ? 'selected' : ''}>📋 Form / Registration</option>
-                <option value="📢" ${state.basics.icon === '📢' ? 'selected' : ''}>📢 Notice / Alert</option>
-                <option value="🛡️" ${state.basics.icon === '🛡️' ? 'selected' : ''}>🛡️ Governance / Policy</option>
-                <option value="💼" ${state.basics.icon === '💼' ? 'selected' : ''}>💼 Employment / Exchange</option>
-                <option value="🤝" ${state.basics.icon === '🤝' ? 'selected' : ''}>🤝 Volunteer / Community</option>
-                <option value="🌳" ${state.basics.icon === '🌳' ? 'selected' : ''}>🌳 Parks / Environment</option>
-                <option value="🏗️" ${state.basics.icon === '🏗️' ? 'selected' : ''}>🏗️ Infrastructure</option>
+                ${MODULE_ICON_CHOICES.map(([key, label]) => `<option value="${key}" ${state.basics.icon === key ? 'selected' : ''}>${label}</option>`).join('')}
               </select>
             </div>
           </div>
@@ -255,7 +263,7 @@ function renderStep2() {
         <div style="background:var(--gray-50, #f9fafb); border:1px solid var(--gray-200, #e5e7eb); border-radius:8px; padding:12px; margin-bottom:10px; position:relative;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
             <span style="font-weight:600; font-size:13px; color:var(--gray-700);">Field #${pIdx + 1} (${escapeHtml(param.field_key || 'field')})</span>
-            <button type="button" class="btn btn-ghost btn-sm text-error" onclick="window.removeParam(${sIdx}, ${pIdx})" style="padding:2px 6px;">✕ Remove</button>
+            <button type="button" class="btn btn-ghost btn-sm text-error" onclick="window.removeParam(${sIdx}, ${pIdx})" style="padding:2px 6px;">${icon('close', { size: 14 })} Remove</button>
           </div>
           <div class="form-row">
             <div class="form-group" style="flex:2;">
@@ -412,7 +420,7 @@ function renderStep3() {
     <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; margin-bottom:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
         <span style="font-weight:600; font-size:13px; color:#1e293b;">Transition #${idx + 1}</span>
-        <button type="button" class="btn btn-ghost btn-sm text-error" onclick="window.removeTransition(${idx})">✕ Remove</button>
+        <button type="button" class="btn btn-ghost btn-sm text-error" onclick="window.removeTransition(${idx})">${icon('close', { size: 14 })} Remove</button>
       </div>
       <div class="form-row">
         <div class="form-group" style="flex:1;">
@@ -616,7 +624,7 @@ function renderStep6() {
         <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px; margin-bottom:20px;">
           <!-- Module & Form Header -->
           <div style="display:flex; align-items:center; gap:12px; margin-bottom:12px;">
-            <span style="font-size:2.2rem;">${state.basics.icon}</span>
+            <span style="display:inline-flex; color:var(--primary);">${capabilityIcon(state.basics.icon, 36)}</span>
             <div>
               <div style="font-weight:bold; font-size:1.2rem; color:#0f172a;">${escapeHtml(state.basics.name)}</div>
               <div style="color:#64748b; font-size:13px;">${escapeHtml(state.basics.description || 'Civic Operating System Module')}</div>

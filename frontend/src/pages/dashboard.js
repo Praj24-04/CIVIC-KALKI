@@ -203,7 +203,7 @@ function focusHtml({ count, waitingTitle, waitingText, clearTitle, clearText, ne
   if (!count) {
     return `
       <section class="ws-focus is-clear" aria-live="polite">
-        <div class="ws-focus-num" aria-hidden="true">✓</div>
+        <div class="ws-focus-num" aria-hidden="true">${icon('check', { size: 30, strokeWidth: 2.5 })}</div>
         <div class="ws-focus-text"><strong>${escapeHtml(clearTitle)}</strong><span>${escapeHtml(clearText)}</span></div>
       </section>`;
   }

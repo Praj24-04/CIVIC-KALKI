@@ -17,6 +17,7 @@ import { toast, toastSuccess } from './toast.js';
 import { openBuzzCreateModal } from './CivicBuzzModal.js';
 import { openBuzzShareModal } from './CivicBuzzShare.js';
 import { BI } from './CivicBuzzIcons.js';
+import { icon } from './icons.js';
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, (c) =>
@@ -339,7 +340,7 @@ export async function initCivicBuzzCarousel() {
       buzz.vote(postId)
         .then(() => {
           toastSuccess('Upvoted civic buzz!');
-          upvoteBtn.innerHTML = '<span>✓</span> Upvoted';
+          upvoteBtn.innerHTML = `${icon('check', { size: 13 })} Upvoted`;
           upvoteBtn.style.color = 'var(--primary)';
         })
         .catch(() => toast('You already supported this post.'));
@@ -350,7 +351,7 @@ export async function initCivicBuzzCarousel() {
     if (followBtn) {
       e.stopPropagation();
       toastSuccess('Following updates on this issue!');
-      followBtn.innerHTML = '<span>✓</span> Following';
+      followBtn.innerHTML = `${icon('check', { size: 13 })} Following`;
       followBtn.style.color = '#10b981';
       return;
     }

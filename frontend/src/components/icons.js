@@ -6,6 +6,7 @@
 import {
   Trash2, Lightbulb, Construction, Droplets, Sprout, HandHeart, BookOpen,
   ClipboardList, MapPin, LoaderCircle, Camera, FileText, Languages,
+  Zap, TriangleAlert, CircleCheck, Timer, Check, X, Star, Minus, CircleAlert, CircleQuestionMark, Circle,
 } from 'lucide';
 
 export const ICONS = {
@@ -22,6 +23,17 @@ export const ICONS = {
   photo: Camera,
   file: FileText,
   languages: Languages,
+  zap: Zap,
+  alert: TriangleAlert,
+  checkCircle: CircleCheck,
+  timer: Timer,
+  check: Check,
+  close: X,
+  star: Star,
+  minus: Minus,
+  alertCircle: CircleAlert,
+  help: CircleQuestionMark,
+  dot: Circle,
 };
 
 const escapeAttr = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

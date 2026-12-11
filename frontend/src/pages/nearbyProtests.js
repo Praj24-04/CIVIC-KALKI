@@ -53,7 +53,7 @@ export async function renderNearbyProtests() {
                 <span>Filter:</span>
                 <select id="select-filter-mode" style="background:#334155; color:#fff; border:1px solid #475569; border-radius:6px; padding:4px 8px; font-size:12px; font-weight:600; cursor:pointer;">
                   <option value="all">All Nearby</option>
-                  <option value="trending">🔥 Trending</option>
+                  <option value="trending">Trending</option>
                 </select>
               </div>
               <div style="display:flex; align-items:center; gap:6px;">

@@ -21,6 +21,7 @@ import { navigate } from '../router.js';
 import { openBuzzShareModal } from './CivicBuzzShare.js';
 import { renderCardHtml, renderTemplateToPng, DEFAULT_CIVIC_BG } from './CivicBuzzTemplates.js';
 import { BI } from './CivicBuzzIcons.js';
+import { icon } from './icons.js';
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, (c) =>
@@ -59,7 +60,7 @@ export async function openBuzzDetailModal(post, onUpdate = null) {
           <button type="button" class="ck-buzz-icon-btn" id="ck-modal-report-btn" title="Report this post" aria-label="Report this post">
             <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2zm9-13.5V9"/></svg>
           </button>
-          <button type="button" class="ck-buzz-close-btn" id="ck-modal-close-btn" aria-label="Close modal">✕</button>
+          <button type="button" class="ck-buzz-close-btn" id="ck-modal-close-btn" aria-label="Close modal">${icon('close', { size: 18 })}</button>
         </div>
       </div>
 
@@ -435,7 +436,7 @@ export async function openBuzzCreateModal(preselectedEntityId = null, onSuccess 
               ${initialDraft ? 'Edit Civic Buzz Post' : 'Create Civic Buzz Post'}
             </span>
           </div>
-          <button type="button" class="ck-buzz-close-btn" id="ck-wiz-close-btn" aria-label="Close modal">✕</button>
+          <button type="button" class="ck-buzz-close-btn" id="ck-wiz-close-btn" aria-label="Close modal">${icon('close', { size: 18 })}</button>
         </div>
 
         <!-- 5-Step Progress Tracker -->

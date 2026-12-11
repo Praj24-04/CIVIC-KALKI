@@ -15,6 +15,7 @@ import { renderLayout, attachLayoutEvents } from '../components/layout.js';
 import { governance as apiGovernance, entities as apiEntities } from '../api.js';
 import { toastError, toastSuccess } from '../components/toast.js';
 import { navigate } from '../router.js';
+import { icon } from '../components/icons.js';
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, c =>
@@ -229,11 +230,11 @@ function updateUI() {
                   </span>
                   ${hasExceptions ? `
                     <span style="font-size: 11px; font-weight: 700; background: #fee2e2; color: #b91c1c; padding: 2px 6px; border-radius: 4px; display: inline-flex; align-items: center; gap: 4px;">
-                      ⚠️ ${step.exception_count} gap${step.exception_count > 1 ? 's' : ''}
+                      ${icon('alert', { size: 12 })} ${step.exception_count} gap${step.exception_count > 1 ? 's' : ''}
                     </span>
                   ` : `
-                    <span style="font-size: 11px; font-weight: 700; background: #dcfce7; color: #15803d; padding: 2px 6px; border-radius: 4px;">
-                      ✓ Healthy
+                    <span style="font-size: 11px; font-weight: 700; background: #dcfce7; color: #15803d; padding: 2px 6px; border-radius: 4px; display: inline-flex; align-items: center; gap: 4px;">
+                      ${icon('checkCircle', { size: 12 })} Healthy
                     </span>
                   `}
                 </div>
@@ -243,8 +244,8 @@ function updateUI() {
                 <div style="font-size: 1.4rem; font-weight: 800; color: var(--text-primary); margin-bottom: 4px;">
                   ${step.count} <span style="font-size: 12px; font-weight: 500; color: var(--text-secondary);">in stage</span>
                 </div>
-                <div style="font-size: 12px; color: var(--text-muted); border-top: 1px dashed var(--gray-200); padding-top: 6px; margin-top: 6px;">
-                  ⏱ ${step.avg_days_in_stage !== null ? `${step.avg_days_in_stage} days avg` : 'Terminal stage'}
+                <div style="font-size: 12px; color: var(--text-muted); border-top: 1px dashed var(--gray-200); padding-top: 6px; margin-top: 6px; display: flex; align-items: center; gap: 5px;">
+                  ${icon('timer', { size: 13 })} ${step.avg_days_in_stage !== null ? `${step.avg_days_in_stage} days avg` : 'Terminal stage'}
                 </div>
               </div>
             `;
@@ -335,7 +336,7 @@ function updateUI() {
 
         ${exceptions.length === 0 ? `
           <div style="text-align: center; padding: 32px; color: var(--text-secondary);">
-            <div style="font-size: 2rem; margin-bottom: 8px;">✓</div>
+            <div style="margin-bottom: 8px; color: #15803d;">${icon('checkCircle', { size: 36 })}</div>
             <strong>Zero Exceptions Detected</strong>
             <p style="font-size: 13px; margin-top: 4px;">All transactions strictly satisfy configured governance and state-sync rules.</p>
           </div>
@@ -453,7 +454,7 @@ function renderError(message) {
   if (!app) return;
   app.innerHTML = renderLayout(`
     <div style="padding: 40px 0; text-align: center;">
-      <div style="font-size: 3rem; margin-bottom: 12px;">⚠️</div>
+      <div style="margin-bottom: 12px; color: #b45309;">${icon('alert', { size: 48 })}</div>
       <h2 style="font-size: 1.5rem; color: var(--text-primary); margin-bottom: 8px;">Governance Intelligence Error</h2>
       <p style="color: var(--text-secondary); max-width: 500px; margin: 0 auto 20px auto;">
         ${escapeHtml(message || 'Unable to execute governance analysis.')}

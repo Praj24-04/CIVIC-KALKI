@@ -1,5 +1,6 @@
 import { isAuthenticated, getUser, canBuzzParticipate } from '../auth.js';
 import { renderLanguageSelector, attachLanguageSelectorEvents } from '../components/languageSelector.js';
+import { icon } from '../components/icons.js';
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, c =>
@@ -274,9 +275,9 @@ export function renderHome() {
                     </div>
                     <div class="ck-mockup-body">
                       <div class="ck-mock-workflow">
-                        <div class="ck-wf-step done"><span>✓</span> Submitted</div>
+                        <div class="ck-wf-step done"><span>${icon('check', { size: 12, strokeWidth: 3 })}</span> Submitted</div>
                         <div class="ck-wf-line done"></div>
-                        <div class="ck-wf-step done"><span>✓</span> Area Review</div>
+                        <div class="ck-wf-step done"><span>${icon('check', { size: 12, strokeWidth: 3 })}</span> Area Review</div>
                         <div class="ck-wf-line active"></div>
                         <div class="ck-wf-step active"><span>${SVG.clock}</span> Director Approval</div>
                         <div class="ck-wf-line"></div>

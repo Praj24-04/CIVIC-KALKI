@@ -254,7 +254,7 @@ window.editUserRole = async (userId) => {
           <select id="new-area" class="form-control">
             <option value="">-- Select Allocated Area / Jurisdiction --</option>
             ${optionsHTML}
-            <option value="__custom__">➕ Other / Custom Area Name...</option>
+            <option value="__custom__">Other / custom area name…</option>
           </select>
           <div id="custom-area-wrapper" style="display:none; margin-top:8px;">
             <input type="text" id="custom-area-input" class="form-control" placeholder="Type custom jurisdiction or ward name (e.g. Kothrud, Sector 5)..." />
@@ -356,7 +356,7 @@ async function openAddUser() {
           <select id="add-user-area" class="form-control">
             <option value="">-- Select Allocated Area / Jurisdiction --</option>
             ${areaOptionsHTML(jurisdictions)}
-            <option value="__custom__">➕ Other / Custom Area Name...</option>
+            <option value="__custom__">Other / custom area name…</option>
           </select>
           <input type="text" id="add-user-custom-area" class="form-control" style="display:none; margin-top:8px;" placeholder="Type custom jurisdiction or ward name (e.g. Kothrud, Sector 5)...">
         </div>
