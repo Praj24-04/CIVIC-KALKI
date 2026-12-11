@@ -6,6 +6,17 @@ import { clearAuth } from './auth.js';
 
 const BASE = '/api';
 
+// A response without a JSON body did not come from the API: the dev proxy
+// answers an empty 5xx when the backend is not listening (still starting,
+// stopped or crashed). Say that, instead of blaming the user's input.
+const SERVER_UNREACHABLE = 'Cannot reach the CIVIC-KALKI server. Please try again in a moment.';
+function readJson(res) {
+  return res.json().catch(() => ({
+    success: false,
+    error: res.status >= 500 ? SERVER_UNREACHABLE : `Unexpected server response (HTTP ${res.status})`,
+  }));
+}
+
 export async function request(method, path, body = null, options = {}) {
   const headers = {
     'Content-Type': 'application/json',
@@ -30,7 +41,7 @@ export async function request(method, path, body = null, options = {}) {
     window.dispatchEvent(new CustomEvent('auth:expired'));
   }
 
-  const data = await res.json().catch(() => ({ success: false, error: 'Invalid server response' }));
+  const data = await readJson(res);
 
   if (!res.ok) {
     const err = new Error(data.error || `HTTP ${res.status}`);
@@ -159,7 +170,7 @@ export const files = {
       credentials: 'include',
       body: formData,
     });
-    const data = await res.json().catch(() => ({ success: false, error: 'Invalid response' }));
+    const data = await readJson(res);
     if (!res.ok) {
       const err = new Error(data.error || `HTTP ${res.status}`);
       err.status = res.status;
@@ -214,7 +225,7 @@ export const agent = {
       window.dispatchEvent(new CustomEvent('auth:expired'));
     }
 
-    const data = await res.json().catch(() => ({ success: false, error: 'Invalid server response' }));
+    const data = await readJson(res);
     if (!res.ok) {
       const err = new Error(data.error || `HTTP ${res.status}`);
       err.status = res.status;

@@ -36,7 +36,7 @@ Then open <http://localhost:5173>.
 4. applies the database migrations;
 5. seeds the modules, the demo accounts and the demo records.
 
-`npm run dev` starts the backend (port 3000) and the frontend (port 5173) together. Ctrl+C stops both.
+`npm run dev` starts the backend (port 3000), waits until it answers, then starts the frontend (port 5173). Open the app once it prints the Frontend line. Ctrl+C stops both.
 
 ### Demo accounts
 
