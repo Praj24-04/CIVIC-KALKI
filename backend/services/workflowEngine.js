@@ -15,6 +15,7 @@ const { checkAndFireRules } = require('./ruleEngine');
 const { NOTE_REQUIRED_STATUSES } = require('../constants/statuses');
 const { isAfterApproval } = require('./publicStages');
 const { stepFieldsFor, checkStepFiles } = require('./stepFields');
+const { notifyStep } = require('./notify');
 
 function createHttpError(message, statusCode) {
   const err = new Error(message);
@@ -358,6 +359,16 @@ async function executeWorkflowTransition({
 
     return { updatedEntity: updated, ruleResult: fired };
   }, { maxWait: 10000, timeout: 20000 });
+
+  // Email the people the bell tells (services/notify.js). After the commit, not
+  // awaited: a mail problem is logged and never undoes or delays the step.
+  notifyStep({
+    entityId: parsedId,
+    fromStatus: previousStatus,
+    toStatus: normalizedToStatus,
+    note: reason ? String(reason).trim() : null,
+    actor: { user_id: user.user_id, name: user.name },
+  });
 
   return {
     updatedEntity,

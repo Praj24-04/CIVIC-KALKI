@@ -125,6 +125,19 @@ Plan, no new tables or pages: `POST /admin/users` (admin only) creates an accoun
 
 **Done 11 Dec.** Checked in the browser: the admin adds an Area Coordinator for Kothrud (refused without a ward), gets a 14-character temporary password once, sees them in the list, a second account with the same email is refused, and the new person signs in and lands on "My desk" for Kothrud. New `tests/adminUsers.test.js`. Also: the per-request reload of `services/publicStages.js` no longer turns a database outage into a 500 on every route; it keeps the last answer (never loaded: "approved" alone is public).
 
+## Email notifications (agreed 11 Dec)
+
+Decision: email first, not SMS. Every account has an email (the login); SMS needs a paid gateway, phone numbers the accounts do not have, and DLT registration of sender and templates in India.
+
+Plan, no new tables (the schema already has NotificationRule and EmailTemplate, unused until now):
+- Recipients are the bell's: the "who is told" rule moves out of `services/notificationFeed.js` into one function used by the bell and by email (NotificationRule roles when the step has rows, else the record's owner and the roles that act next, area-scoped; never the actor).
+- Content: a built-in plain-language message per step (with the note and a link), or the step's EmailTemplate (`{{placeholders}}`) when a NotificationRule names one.
+- `services/mailer.js` (nodemailer): SMTP when `SMTP_HOST` is set in `backend/.env`; otherwise each email is written to `backend/outbox/` (git-ignored), so nothing leaves the machine; in tests, kept in memory.
+- Sent after the step commits; a mail failure is logged and never blocks or rolls back the step.
+- Not in this slice: SMS, per-user opt-out, emails for records the rule engine creates.
+
+**Done 11 Dec.** Checked in the app with no SMTP configured: the coordinator's check wrote emails for the resident and every director and admin; the director's approval for the resident and the Kothrud coordinator only; no actor emailed themselves; each `.eml` opens as a plain-text and HTML message with a link to the record. New `tests/emailNotify.test.js` (recipients, the "marked as fixed" message, an EmailTemplate replacing the built-in message, an unreachable SMTP server not blocking the step). README: "Email notifications".
+
 ## Tier 1 — correctness and a demo that cannot fail
 
 Recommended order: DR1 first (it gives every later slice a working local test loop), then B1, B2, S1, S2, A1, A2.
