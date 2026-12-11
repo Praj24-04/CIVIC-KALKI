@@ -66,6 +66,7 @@ Date: 11 Nov 2026. Deadline: **Sat 14 Nov 2026**. Evidence for every item is in 
 | — | G5 first Gemini run, and fixes from it | **Done** 30 Nov, team laptop: 10 of 10 passed with Gemini + OpenStreetMap, but Gemini was mostly unavailable (`gemini-3.5-flash-lite` busy; the fallback model answered 429 "exceeded your current quota" from conversation 4), so most replies came from the rules; Gemini's effect is not measured yet. Bugs it found, fixed: (1) Hinglish "paani nahi aa **raha**" filed under the town Raha: with a long place list, names shorter than 6 letters are taken only from an answer to "which area?"; (2) "karvenagar" again became the Karvenagar Flyover (OpenStreetMap writes "Karve Nagar"): when Nominatim finds only a road or building, Photon is asked for the area and its answer is used if it matches the spelling; a title names the area a road sits in, not the road; (3) long rule titles lose a trailing duration ("…in our lane for a week and it stinks" → "…in our lane"); short ones keep it. Test script: an "AI failures" column and `--pause=N` between conversations. **Rerun with Gemini after its quota resets** |
 | — | First login after `npm run dev` failed | **Done** 11 Dec, by request. Cause: `npm run dev` started Vite and printed the URL at once, while the backend could take seconds to load; a login in that gap reached no backend, the Vite proxy answered an empty 500 and the page said "Invalid server response". `scripts/dev.js` now starts the frontend only after the backend answers `/health`. A response without JSON now says "Cannot reach the CIVIC-KALKI server" instead (`frontend/src/api.js`). Backend tests pass |
 | — | Resolution steps after approval (R-FIX) | **Done** 11 Dec, by request: Grievance goes on after approval (start work → fixed with a note → citizen confirms or reopens). See "Resolution steps" |
+| — | Proof of fix photo (R-FIX 2) | **Done** 11 Dec, by request: "Mark as Fixed" requires a photo; the citizen sees note and photo before confirming. Generic "step fields". See "Proof of fix" |
 | 3 | Remaining Should/Could items (F2, B3, B4, M1, G2, B5, B6, F1), V2 3D columns | On hold until the review findings are decided |
 
 ## Resolution steps (R-FIX, agreed 11 Dec)
@@ -87,6 +88,18 @@ Engine changes, justified: "approved" was hard-coded as terminal, so the rows ab
 **Done 11 Dec.** Checked in the browser end to end on record #22 (coordinator verifies, director approves, coordinator starts work and marks it fixed with a note, citizen confirms). New `tests/resolution.test.js`; all backend tests pass. The bell's text still uses raw status names ("in_progress" → "resolved"), and the citizen reads the fix note in the Activity log tab.
 
 Not in this slice: proof photo on "resolved", auto-close when the citizen does not answer, resolution steps for other modules and the Module Builder.
+
+## Proof of fix (R-FIX 2, agreed 11 Dec)
+
+Problem: "Mark as Fixed" needs only a note, so there is no proof, and the citizen sees the note only in the activity log.
+
+Plan, no new tables, pages or controllers:
+- **Step fields**, a generic engine capability: a form field with `options.step = { status, required, accept }` is filled in by whoever takes the workflow move into `status`, not when the record is filed. It is left out of the filing form, the assistant and the case-panel checklist.
+- Grievance gets one, `proof_of_fix_photo` ("Proof of Fix (Photo)") in Evidence → Attachments: required for `resolved`, JPEG/PNG/WebP only. `npm run assistant:upgrade` adds it to an existing database.
+- `POST /entities/:id/transition` also accepts multipart (`photos`). The files, their FileRepository rows, the field value and the transition commit in one transaction; refused without a required photo or with another file type. Upload settings move from `routes/file.js` to `services/uploadStorage.js` so both use the same folder, size and type limits.
+- `GET /entities/:id/workflow` gives, per allowed move, the step fields it needs, and, to the owner and staff only, the latest step's note and photos. The record page asks for the photo in "Mark as Fixed" and shows note and photos to the citizen above "Yes, It Is Fixed" / "Not Fixed: Reopen". Photos stay owner-and-staff only, like other attachments.
+
+**Done 11 Dec.** Checked in the browser on a new Kothrud grievance: "Mark as Fixed" is refused without a photo, the photo previews before sending, and the citizen sees the note and photo above "Yes, It Is Fixed" / "Not Fixed: Reopen". `tests/resolution.test.js` now covers missing and wrong-type photos (nothing kept on disk), the saved files and audit row, who sees the photos, and that the proof field is not part of filing. A non-allowed file type on any upload is now a 400 with its message instead of a 500.
 
 ## Tier 1 — correctness and a demo that cannot fail
 

@@ -21,6 +21,7 @@ const aiClient = require('./aiClient');
 const { getWorkflowMasterRules, validateWorkflowTransition } = require('./workflowEngine');
 const { isPrivateField, STAFF_ROLES } = require('./entityAccess');
 const { NOTE_REQUIRED_STATUSES } = require('../constants/statuses');
+const { isStepField } = require('./stepFields');
 
 const PROMPT_VERSION = 'case-brief/v1';
 const RULES_VERSION = 'case-rules/v1';
@@ -97,7 +98,8 @@ async function loadFormParameters(entityTypeId) {
   });
   const form = forms.find((f) => lower(f.status) === 'active') || forms[0];
   if (!form) return [];
-  return form.sections.flatMap((s) => s.subsections.flatMap((ss) => ss.parameters));
+  // Step fields (e.g. proof of fix) belong to a later step, not to the review checklist.
+  return form.sections.flatMap((s) => s.subsections.flatMap((ss) => ss.parameters)).filter((p) => !isStepField(p));
 }
 
 const isFileParam = (p) => [lower(p.field_type), lower(p.control_type)].some((t) => ['file', 'image'].includes(t));

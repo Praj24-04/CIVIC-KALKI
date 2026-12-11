@@ -14,6 +14,7 @@ const prisma = require('../db');
 const { checkAndFireRules } = require('./ruleEngine');
 const { NOTE_REQUIRED_STATUSES } = require('../constants/statuses');
 const { isAfterApproval } = require('./publicStages');
+const { stepFieldsFor, checkStepFiles } = require('./stepFields');
 
 function createHttpError(message, statusCode) {
   const err = new Error(message);
@@ -216,11 +217,18 @@ async function validateWorkflowTransition({
 /**
  * Execute a valid status transition for an entity.
  */
+/**
+ * `files` (optional): files multer already saved for this move. They are
+ * accepted only for the move's step fields (services/stepFields.js) and are
+ * recorded in the same transaction as the move. The caller removes them from
+ * disk if this throws.
+ */
 async function executeWorkflowTransition({
   entityId,
   toStatus,
   reason,
   user,
+  files = [],
 }) {
   const parsedId = Number(entityId);
 
@@ -272,6 +280,10 @@ async function executeWorkflowTransition({
 
   const previousStatus = entity.status || 'draft';
 
+  // Photos (or other files) the move needs, checked once the actor may make it.
+  const stepFields = await stepFieldsFor(entity.entity_type_id, normalizedToStatus);
+  const fileField = checkStepFiles(stepFields, files);
+
   // One transaction: status change, audit log, approval history, and — on approval —
   // every entity the rule engine creates. If a rule fails, nothing is committed and
   // the entity keeps its previous status.
@@ -291,6 +303,23 @@ async function executeWorkflowTransition({
     }
     const updated = await tx.entity.findUnique({ where: { entity_id: parsedId } });
 
+    // The move's files: one FileRepository row each, and the field's value lists them.
+    const stepFiles = [];
+    if (fileField) {
+      for (const file of files) {
+        const row = await tx.fileRepository.create({
+          data: { entity_id: parsedId, parameter_id: fileField.parameter_id, file_name: file.originalname, path: file.filename },
+        });
+        stepFiles.push({ file_id: row.file_id, file_name: row.file_name, path: row.path });
+      }
+      const names = stepFiles.map((f) => f.file_name).join(', ');
+      await tx.parameterValue.upsert({
+        where: { entity_id_parameter_id: { entity_id: parsedId, parameter_id: fileField.parameter_id } },
+        update: { value: names },
+        create: { entity_id: parsedId, parameter_id: fileField.parameter_id, value: names },
+      });
+    }
+
     await tx.auditLog.create({
       data: {
         entity_id: parsedId,
@@ -300,6 +329,10 @@ async function executeWorkflowTransition({
         old_status: previousStatus,
         new_status: normalizedToStatus,
         reason: reason ? String(reason).trim() : null,
+        // Which files came with this move, so the step can be shown with its proof.
+        changes: fileField
+          ? { step_files: { parameter_id: fileField.parameter_id, field_key: fileField.field_key, label: fileField.label, files: stepFiles } }
+          : undefined,
       },
     });
 

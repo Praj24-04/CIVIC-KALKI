@@ -337,6 +337,7 @@ function renderContent(container, entity, values, audit, lineage, workflowMeta, 
       </div>
 
       <div>
+        ${renderLatestStep(entity, workflowMeta.latestStep, user)}
         <!-- Dynamic Workflow Actions Box -->
         <div class="card" style="border-top: 4px solid var(--primary);">
           <div class="card-header">
@@ -414,6 +415,7 @@ function renderDynamicActions(entity, allowedTransitions, user) {
 
       const isReject = target === 'rejected' || target === 'reopened';
       const needsNote = Boolean(NOTE_PROMPTS[target]);
+      const stepFields = Array.isArray(tr.stepFields) ? tr.stepFields : [];
       const label = formatActionLabel(currentStatus, target);
       const btnClass = isReject ? 'btn-danger' : 'btn-primary';
 
@@ -421,7 +423,8 @@ function renderDynamicActions(entity, allowedTransitions, user) {
         <button class="btn ${btnClass} btn-full wf-action-btn mt-2" 
           data-to="${escapeHtml(target)}" 
           data-label="${escapeHtml(label)}"
-          data-reason="${needsNote ? 'true' : 'false'}">
+          data-reason="${needsNote ? 'true' : 'false'}"
+          data-step-fields="${escapeHtml(JSON.stringify(stepFields))}">
           ${escapeHtml(label)}
         </button>
       `);
@@ -460,6 +463,42 @@ function renderDynamicActions(entity, allowedTransitions, user) {
   }
 
   return actions.join('');
+}
+
+// The latest workflow step's note and photos (owner and staff only; the server
+// leaves latestStep out for anyone else). When the team has marked the record
+// fixed, this is the proof the citizen checks before confirming or reopening.
+function renderLatestStep(entity, step, user) {
+  if (!step || (!step.note && !(step.files || []).length)) return '';
+  if (String(step.to_status || '').toLowerCase() !== String(entity.status || '').toLowerCase()) return '';
+  const to = String(step.to_status || '').toLowerCase();
+  const isOwner = user && Number(user.user_id) === Number(entity.owner_user_id);
+  const title = {
+    resolved: 'The team says this is fixed',
+    reopened: 'Reported as not fixed',
+    rejected: 'Why it was not accepted',
+  }[to] || 'Latest update';
+  const ask = to === 'resolved' && isOwner
+    ? '<div style="font-size:13px; color:var(--text-secondary); margin-top:10px;">Look at the photo. Is it really fixed? Answer below.</div>'
+    : '';
+  const when = step.at ? new Date(step.at).toLocaleString() : '';
+  const photos = (step.files || []).map((f) => `
+      <a href="/api${escapeHtml(f.url)}" target="_blank" rel="noopener" title="${escapeHtml(f.file_name)}">
+        <img src="/api${escapeHtml(f.url)}" alt="${escapeHtml(step.files_label || 'Photo')}: ${escapeHtml(f.file_name)}"
+          style="width:100%; max-height:220px; object-fit:cover; border-radius:8px; border:1px solid var(--border);">
+      </a>`).join('');
+  return `
+    <div class="card mb-4" id="latest-step-card" style="border-top: 4px solid ${to === 'resolved' ? 'var(--success, #16a34a)' : 'var(--warning, #d97706)'};">
+      <div class="card-header" style="display:block;">
+        <div class="card-title">${escapeHtml(title)}</div>
+        <div class="card-subtitle" style="margin-top:4px;">${escapeHtml([step.by, when].filter(Boolean).join(' • '))}</div>
+      </div>
+      <div class="card-body" style="padding:16px;">
+        ${step.note ? `<div style="font-size:14px; line-height:1.5; white-space:pre-wrap;">${escapeHtml(step.note)}</div>` : ''}
+        ${photos ? `<div style="display:grid; gap:8px; margin-top:12px;">${photos}</div>` : ''}
+        ${ask}
+      </div>
+    </div>`;
 }
 
 // Steps that need a note, and how the note is asked for. The server refuses
@@ -537,33 +576,70 @@ function attachActionListeners(entityId) {
       return;
     }
 
-    if (needsReason) {
+    let stepFields = [];
+    try { stepFields = JSON.parse(btn.getAttribute('data-step-fields') || '[]'); } catch { stepFields = []; }
+    const photoField = stepFields[0] || null;
+
+    if (needsReason || photoField) {
       const prompt = NOTE_PROMPTS[toStatus] || NOTE_PROMPTS.rejected;
+      const accept = photoField && photoField.accept && photoField.accept.length ? photoField.accept.join(',') : 'image/*';
       showModal({
-        title: prompt.title,
+        title: needsReason ? prompt.title : label,
         content: `
+          ${needsReason ? `
           <div class="form-group mb-4">
             <label class="form-label" for="action-reason">${escapeHtml(prompt.label)} <span class="required">*</span></label>
             <textarea id="action-reason" class="form-control" rows="3" placeholder="${escapeHtml(prompt.placeholder)}" required></textarea>
             <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">${escapeHtml(prompt.hint)}</div>
-          </div>
+          </div>` : ''}
+          ${photoField ? `
+          <div class="form-group mb-4">
+            <label class="form-label" for="action-photos">${escapeHtml(photoField.label)} ${photoField.required ? '<span class="required">*</span>' : ''}</label>
+            <input id="action-photos" type="file" class="form-control" accept="${escapeHtml(accept)}" capture="environment" multiple>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">A clear photo of the finished work, up to 5. The citizen sees it before confirming.</div>
+            <div id="action-photos-preview" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;"></div>
+          </div>` : ''}
         `,
         footer: `
           <button class="btn btn-ghost" id="cancel-modal-btn">Cancel</button>
-          <button class="btn ${prompt.danger ? 'btn-danger' : 'btn-primary'}" id="confirm-action-btn">${escapeHtml(prompt.confirm)}</button>
+          <button class="btn ${needsReason && prompt.danger ? 'btn-danger' : 'btn-primary'}" id="confirm-action-btn">${escapeHtml(needsReason ? prompt.confirm : label)}</button>
         `,
         onClose: () => {}
       });
 
+      const photoInput = document.getElementById('action-photos');
+      if (photoInput) {
+        photoInput.addEventListener('change', () => {
+          const preview = document.getElementById('action-photos-preview');
+          preview.innerHTML = '';
+          for (const f of photoInput.files) {
+            const img = document.createElement('img');
+            img.src = URL.createObjectURL(f);
+            img.alt = f.name;
+            img.style.cssText = 'width:72px; height:72px; object-fit:cover; border-radius:6px; border:1px solid var(--border);';
+            preview.appendChild(img);
+          }
+        });
+      }
+
       document.getElementById('cancel-modal-btn').addEventListener('click', closeModal);
       document.getElementById('confirm-action-btn').addEventListener('click', async () => {
-        const reason = document.getElementById('action-reason').value.trim();
-        if (!reason) {
+        const reason = needsReason ? document.getElementById('action-reason').value.trim() : null;
+        if (needsReason && !reason) {
           toastError(prompt.missing);
           return;
         }
+        const photos = photoInput ? [...photoInput.files] : [];
+        if (photoField && photoField.required && !photos.length) {
+          toastError('Add a photo of the finished work');
+          return;
+        }
+        if (photos.length > 5) {
+          toastError('At most 5 photos');
+          return;
+        }
         closeModal();
-        executeTransition(entityId, toStatus, reason);
+        executeTransition(entityId, toStatus, reason, photos);
       });
     } else {
       showModal({
@@ -594,9 +670,9 @@ function attachActionListeners(entityId) {
   });
 }
 
-async function executeTransition(entityId, toStatus, reason) {
+async function executeTransition(entityId, toStatus, reason, photos = []) {
   try {
-    const res = await apiEntities.transition(entityId, toStatus, reason);
+    const res = await apiEntities.transition(entityId, toStatus, reason, photos);
     toastSuccess(res.message || `Status updated to ${toStatus}`);
     renderEntityDetail({ id: entityId });
   } catch (err) {

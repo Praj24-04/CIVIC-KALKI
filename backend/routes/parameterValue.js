@@ -15,6 +15,7 @@ const express = require('express');
 const router = express.Router({ mergeParams: true });
 const prisma = require('../db');
 const { canViewLocation } = require('../services/locationVisibility');
+const { isStepField } = require('../services/stepFields');
 const { verifyToken } = require('../middleware/auth');
 const { assertCanWriteEntity, writeAudit, assertCanReadEntityData, publicValues } = require('../services/entityAccess');
 
@@ -72,6 +73,12 @@ function validateValues(values, paramMap) {
     const paramInfo = paramMap.get(paramId);
     if (!paramInfo) {
       errors.push(`values[${i}]: parameter_id ${paramId} does not exist in ParameterMaster.`);
+      continue;
+    }
+
+    // ── step fields are filled in only by their workflow step (services/stepFields.js) ───
+    if (isStepField(paramInfo)) {
+      errors.push(`values[${i}]: "${paramInfo.field_key || paramId}" is filled in only by its workflow step, not as a value.`);
       continue;
     }
 
@@ -178,7 +185,7 @@ router.post('/', verifyToken, async (req, res, next) => {
 
     const paramRows = await prisma.parameterMaster.findMany({
       where: { parameter_id: { in: requestedIds } },
-      select: { parameter_id: true, mandatory: true, field_type: true, field_key: true },
+      select: { parameter_id: true, mandatory: true, field_type: true, field_key: true, options: true },
     });
 
     const paramMap = new Map(paramRows.map((p) => [p.parameter_id, p]));
@@ -339,7 +346,7 @@ router.put('/', verifyToken, async (req, res, next) => {
 
     const paramRows = await prisma.parameterMaster.findMany({
       where: { parameter_id: { in: requestedIds } },
-      select: { parameter_id: true, mandatory: true, field_type: true, field_key: true },
+      select: { parameter_id: true, mandatory: true, field_type: true, field_key: true, options: true },
     });
 
     const paramMap = new Map(paramRows.map((p) => [p.parameter_id, p]));

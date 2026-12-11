@@ -53,6 +53,32 @@ export async function request(method, path, body = null, options = {}) {
   return data;
 }
 
+// Multipart POST (fields + files), for steps that take photos. The browser sets
+// the multipart Content-Type itself, so only the CSRF header is added.
+export async function sendForm(path, fields, files, fileField) {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) if (v !== null && v !== undefined) form.append(k, v);
+  for (const f of files) form.append(fileField, f);
+  const res = await fetch(`${BASE}${path}`, {
+    method: 'POST',
+    headers: { 'X-Requested-With': 'ck-web' },
+    credentials: 'include',
+    body: form,
+  });
+  if (res.status === 401) {
+    clearAuth();
+    window.dispatchEvent(new CustomEvent('auth:expired'));
+  }
+  const data = await readJson(res);
+  if (!res.ok) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
 // ── Auth ─────────────────────────────────────────────────────────────────
 export const auth = {
   login:          (email, password)             => request('POST', '/auth/login',           { email, password }),
@@ -85,7 +111,9 @@ export const entities = {
   create:     (body)            => request('POST',   '/entities', body),
   update:     (id, body)        => request('PUT',    `/entities/${id}`, body),
   softDelete: (id)              => request('DELETE', `/entities/${id}`),
-  transition: (id, to_status, reason) => request('POST', `/entities/${id}/transition`, { to_status, reason }),
+  transition: (id, to_status, reason, photos = []) => (photos.length
+    ? sendForm(`/entities/${id}/transition`, { to_status, reason }, photos, 'photos')
+    : request('POST', `/entities/${id}/transition`, { to_status, reason })),
   fireRules:  (id, eventType)   => request('POST',   `/entities/${id}/fire-rules`, { eventType }),
   aiAnalysis: (id)              => request('POST',   `/entities/${id}/ai-analysis`),
   casePanel:  (id)              => request('GET',    `/entities/${id}/case-panel`),

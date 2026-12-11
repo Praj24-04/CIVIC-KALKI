@@ -31,6 +31,7 @@ const locator = require('./locator');
 const placeSpelling = require('./placeSpelling');
 const { validateWorkflowTransition, executeWorkflowTransition } = require('./workflowEngine');
 const { firstWorkflowStatus } = require('./ruleEngine');
+const { isStepField } = require('./stepFields');
 
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const FILE_FIELD_TYPES = new Set(['file', 'upload', 'image', 'attachment']);
@@ -144,7 +145,8 @@ async function loadServiceCatalog(role) {
     .filter((t) => !NOT_GENERIC.has(String(t.name).toLowerCase()))
     .map((t) => {
       const form = t.formMasters[0];
-      const params = form.sections.flatMap((s) => s.subsections.flatMap((ss) => ss.parameters));
+      // Step fields (e.g. proof of fix) are filled in by a later workflow step, never by the citizen.
+      const params = form.sections.flatMap((s) => s.subsections.flatMap((ss) => ss.parameters)).filter((p) => !isStepField(p));
       const strong = new Set([...understanding.tokens(t.name), ...understanding.tokens(t.description)]);
       const weak = new Set();
       for (const s of form.sections) understanding.tokens(s.section_name).forEach((w) => weak.add(w));
