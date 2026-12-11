@@ -6,6 +6,14 @@ import { clearAuth } from './auth.js';
 
 const BASE = '/api';
 
+// Files the server stores under /uploads are served by the API (GET /uploads/:name),
+// so in the browser their address goes through the same /api prefix as every call.
+// Other addresses (data: URLs, absolute URLs, app assets) are returned unchanged.
+export function mediaUrl(url) {
+  if (typeof url !== 'string' || !url) return url;
+  return url.startsWith('/uploads/') ? `${BASE}${url}` : url;
+}
+
 // A response without a JSON body did not come from the API: the dev proxy
 // answers an empty 5xx when the backend is not listening (still starting,
 // stopped or crashed). Say that, instead of blaming the user's input.

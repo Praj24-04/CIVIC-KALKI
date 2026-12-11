@@ -7,7 +7,7 @@
  * - Log a share event via POST /buzz/:id/event whenever a share is initiated
  */
 
-import { buzz } from '../api.js';
+import { buzz, mediaUrl } from '../api.js';
 import { toastSuccess, toastError, toastWarning } from './toast.js';
 import { BI } from './CivicBuzzIcons.js';
 import { icon } from './icons.js';
@@ -91,7 +91,7 @@ export function openBuzzShareModal(post) {
   modalRoot.querySelector('#ck-share-download-btn')?.addEventListener('click', async () => {
     try {
       buzz.logEvent(post.id, 'share').catch(() => {});
-      const imgUrl = post.image_url;
+      const imgUrl = mediaUrl(post.image_url);
       if (!imgUrl) {
         toastWarning('Post does not have an attached rendered image.');
         return;
@@ -112,7 +112,7 @@ export function openBuzzShareModal(post) {
     } catch {
       // Fallback direct link download
       const a = document.createElement('a');
-      a.href = post.image_url;
+      a.href = mediaUrl(post.image_url);
       a.target = '_blank';
       a.download = `civic-buzz-post-${post.id}.png`;
       document.body.appendChild(a);

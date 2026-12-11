@@ -13,7 +13,7 @@
 
 import { getUser, canBuzzParticipate } from '../auth.js';
 import { renderLayout, attachLayoutEvents } from '../components/layout.js';
-import { buzz } from '../api.js';
+import { buzz, mediaUrl } from '../api.js';
 import { toast, toastSuccess, toastError, toastWarning } from '../components/toast.js';
 import { openBuzzDetailModal, openBuzzCreateModal } from '../components/CivicBuzzModal.js';
 import { openBuzzShareModal } from '../components/CivicBuzzShare.js';
@@ -239,7 +239,10 @@ function renderErrorState(container, errorMsg) {
 
 function renderGrid(container, posts) {
   container.innerHTML = posts.map(post => {
-    const img = post.image_url || DEFAULT_MEME_BG;
+    // An uploaded card is finished artwork (photo, caption, labels); show it as it
+    // is. Only posts without one get the caption drawn over the default background.
+    const card = mediaUrl(post.image_url);
+    const img = card || DEFAULT_MEME_BG;
     const title = post.linked_title || post.caption;
     const views = post.views_count || 0;
     const upvotes = post.vote_count || 0;
@@ -248,8 +251,9 @@ function renderGrid(container, posts) {
     return `
       <div class="ck-buzz-card" data-post-id="${post.id}">
         <!-- Media Image with Bold Meme Caption -->
-        <div class="ck-buzz-card-media" data-action="open-detail">
-          <img src="${escapeHtml(img)}" alt="${escapeHtml(post.caption)}" class="ck-buzz-card-img" onerror="this.src='${DEFAULT_MEME_BG}'" />
+        <div class="ck-buzz-card-media${card ? ' is-card' : ''}" data-action="open-detail">
+          <img src="${escapeHtml(img)}" alt="${escapeHtml(post.caption)}" class="ck-buzz-card-img" onerror="this.onerror=null; this.src='${escapeHtml(DEFAULT_MEME_BG)}'" />
+          ${card ? '' : `
           <div class="ck-buzz-card-scrim"></div>
           
           <div class="ck-buzz-card-caption">
@@ -269,7 +273,7 @@ function renderGrid(container, posts) {
                 ${escapeHtml(post.linked_status)}
               </span>
             ` : ''}
-          </div>
+          </div>`}
         </div>
 
         <!-- Details Footer -->

@@ -15,7 +15,7 @@
  *    - Step 6: Render card (photo as background) to an image -> Preview -> Publish or Save as Draft
  */
 
-import { buzz, entities as apiEntities } from '../api.js';
+import { buzz, entities as apiEntities, mediaUrl } from '../api.js';
 import { toastSuccess, toastError, toastWarning } from './toast.js';
 import { getUser, canBuzzParticipate } from '../auth.js';
 import { navigate } from '../router.js';
@@ -40,7 +40,9 @@ export async function openBuzzDetailModal(post, onUpdate = null) {
 
   const user = getUser();
   const isInitiative = post.linked_type === 'initiative';
-  const imgUrl = post.image_url || DEFAULT_CIVIC_BG;
+  // An uploaded card already carries its caption and labels; draw them only without one.
+  const card = mediaUrl(post.image_url);
+  const imgUrl = card || DEFAULT_CIVIC_BG;
 
   const modalRoot = document.createElement('div');
   modalRoot.id = 'ck-buzz-detail-modal-root';
@@ -69,7 +71,8 @@ export async function openBuzzDetailModal(post, onUpdate = null) {
       <div class="ck-buzz-modal-body">
         <!-- Media / Card Showcase -->
         <div class="ck-buzz-modal-meme-frame">
-          <img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(post.caption)}" class="ck-buzz-modal-img" onerror="this.src='${DEFAULT_CIVIC_BG}'" />
+          <img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(post.caption)}" class="ck-buzz-modal-img" onerror="this.onerror=null; this.src='${escapeHtml(DEFAULT_CIVIC_BG)}'" />
+          ${card ? '' : `
           <div class="ck-buzz-modal-scrim"></div>
           <div class="ck-buzz-modal-meme-caption">
             ${escapeHtml(post.caption)}
@@ -78,7 +81,7 @@ export async function openBuzzDetailModal(post, onUpdate = null) {
           <div class="ck-card-watermark">
             <span class="ck-wm-flame">${BI.flame(14, 'var(--primary)')}</span>
             <span class="ck-wm-brand">CIVIC-KALKI</span>
-          </div>
+          </div>`}
         </div>
 
         <!-- Meta and Linked Issue Banner -->
