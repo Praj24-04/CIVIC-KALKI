@@ -663,3 +663,25 @@ a.ws-item, a.ws-item:hover, a.ws-action, a.ws-action:hover, a.ws-fact, a.ws-fact
    labels). Show it whole in a square frame instead of cropping it to a strip. */
 .ck-buzz-card-media.is-card, .ck-buzz-img-box.is-card { height: auto; aspect-ratio: 1 / 1; }
 .ck-buzz-card:hover .ck-buzz-card-media.is-card .ck-buzz-card-img { transform: none; }
+
+/* ── Donation checks (Governance Intelligence) ─────────────────────────────── */
+.gov-note { margin: 0; }
+.gov-row + .gov-row { border-top: 1px solid var(--border); }
+.gov-row .ws-item { border-top: 0; }
+.gov-why { padding: 0 var(--space-5, 20px) 12px; font-size: 0.86rem; color: var(--text-secondary); }
+.gov-why summary { cursor: pointer; color: var(--primary); font-weight: 600; width: max-content; }
+.gov-why ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.gov-fact-sub { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; font-size: 0.78rem; color: var(--text-muted); }
+.gov-fact-sub span { display: inline-flex; align-items: center; gap: 5px; }
+.gov-flag { color: #b91c1c; font-weight: 600; }
+.gov-ok { color: #15803d; font-weight: 600; }
+.gov-journey { border-top: 0; }
+.gov-ai-body { padding: 0 var(--space-5, 20px) 16px; font-size: 0.92rem; line-height: 1.55; }
+.gov-more { padding: 14px var(--space-5, 20px); }
+.gov-more summary { cursor: pointer; font-size: 0.95rem; }
+.gov-more summary span { color: var(--text-muted); font-size: 0.85rem; }
+.gov-more-body { margin-top: 12px; font-size: 0.85rem; color: var(--text-secondary); }
+.gov-more-body h3 { font-size: 0.9rem; font-weight: 650; margin: 14px 0 6px; color: var(--text-primary); }
+.gov-more-body ul { padding-left: 18px; display: grid; gap: 6px; }
+.gov-more-body code { font-size: 0.75rem; background: var(--gray-100, #f1f5f9); padding: 1px 5px; border-radius: 4px; margin-right: 4px; }
+.gov-meta { margin-top: 14px; color: var(--text-muted); font-size: 0.8rem; }
