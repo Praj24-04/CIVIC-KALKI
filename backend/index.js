@@ -81,9 +81,15 @@ app.get('/health', (_req, res) => {
 // ── Which statuses follow approval, per module (services/publicStages.js) ──
 // Reloaded from WorkflowMaster before each request, so a deployed module or an
 // added workflow step counts at once. After /health, which needs no database.
+// If the reload fails (database briefly unreachable), the request goes on with
+// the last answer; never loaded means "approved" alone is public: fail-closed.
+// Routes that need the database report their own error.
 const publicStages = require('./services/publicStages');
 app.use((_req, _res, next) => {
-  publicStages.refresh().then(() => next(), next);
+  publicStages.refresh().then(() => next(), (err) => {
+    console.warn('[publicStages] reload failed; using the last known stages:', err && err.message);
+    next();
+  });
 });
 
 // ── Route mounting ──

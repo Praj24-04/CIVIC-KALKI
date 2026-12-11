@@ -113,6 +113,14 @@ Plan, no new tables, pages or controllers:
 
 **Done 11 Dec.** Checked in the browser: the admin takes a post down (refused without a note), finds it under Review with the note, and restores it; coordinators and residents see no review controls, and `?filter=review` gives them the normal feed; the resident's "Create Civic Meme" opens the creator with the record preselected. Also fixed: the Civic Buzz page attached another click handler each time the list reloaded, so after switching tabs one Upvote click was sent several times. New tests in `tests/buzz.test.js` ("Admin-only review").
 
+## Admin adds users with a role (agreed 11 Dec)
+
+Problem: the admin can change an existing user's role but cannot create an account; staff accounts had to sign up as citizens first.
+
+Plan, no new tables or pages: `POST /admin/users` (admin only) creates an account with name, email, role and, for an area coordinator, a ward. The role and area rules are the ones "Change Role / Area" already applies, moved into `services/accounts.js` and used by both; sign-up uses the same email and password rules. The server generates a strong temporary password, returns it once, and stores only its hash; the admin passes it on and the person changes it on their Profile page. Users and roles page: "Add user" button, form with the same role and area fields, then the temporary password shown once with a copy button.
+
+**Done 11 Dec.** Checked in the browser: the admin adds an Area Coordinator for Kothrud (refused without a ward), gets a 14-character temporary password once, sees them in the list, a second account with the same email is refused, and the new person signs in and lands on "My desk" for Kothrud. New `tests/adminUsers.test.js`. Also: the per-request reload of `services/publicStages.js` no longer turns a database outage into a 500 on every route; it keeps the last answer (never loaded: "approved" alone is public).
+
 ## Tier 1 — correctness and a demo that cannot fail
 
 Recommended order: DR1 first (it gives every later slice a working local test loop), then B1, B2, S1, S2, A1, A2.

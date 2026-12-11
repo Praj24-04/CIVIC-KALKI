@@ -96,6 +96,8 @@ export const admin = {
   },
   getUser:   (id)          => request('GET', `/admin/users/${id}`),
   setRole:   (id, role, assignedArea) => request('POST', `/admin/users/${id}/role`, { role, assignedArea }),
+  // Add an account with a role; the response carries a temporary password, once.
+  createUser: (body)       => request('POST', '/admin/users', body),
 };
 
 // ── Entities ──────────────────────────────────────────────────────────────

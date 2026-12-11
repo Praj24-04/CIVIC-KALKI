@@ -15,11 +15,12 @@ export async function renderAdmin() {
   
   const app = document.getElementById('app');
   app.innerHTML = renderLayout(`
-    <div class="page-header mb-6">
+    <div class="page-header mb-6" style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px;">
       <div class="page-header-left">
         <h1>Users and roles</h1>
         <p>Manage system users, search accounts, assign roles, and allocate areas to coordinators.</p>
       </div>
+      <button type="button" class="btn btn-primary" id="add-user-btn" style="white-space:nowrap;">+ Add user</button>
     </div>
     
     <!-- User Search Filter Bar -->
@@ -39,6 +40,7 @@ export async function renderAdmin() {
   `, 'Users and roles');
   attachLayoutEvents();
   attachSearchEvents();
+  document.getElementById('add-user-btn').addEventListener('click', () => openAddUser());
 
   await loadUsers();
 }
@@ -177,12 +179,10 @@ function flattenJurisdictions(nodes, parentPath = '') {
   return list;
 }
 
-window.editUserRole = async (userId) => {
-  const user = users.find(u => u.user_id === userId);
-  if (!user) return;
-  
-  const jurisdictions = await loadJurisdictionsList();
-  
+// The area list for an Area Coordinator, grouped by level; `current` is selected
+// (and kept as an option even if it is not in the jurisdiction list).
+function areaOptionsHTML(jurisdictions, current = null) {
+  const user = { assignedArea: current };
   const wards = jurisdictions.filter(j => j.type === 'ward');
   const cities = jurisdictions.filter(j => j.type === 'city');
   const others = jurisdictions.filter(j => j.type !== 'ward' && j.type !== 'city');
@@ -223,6 +223,17 @@ window.editUserRole = async (userId) => {
   if (user.assignedArea && !currentAreaKnown && user.assignedArea !== 'Unassigned') {
     optionsHTML = `<option value="${escapeHtml(user.assignedArea)}" selected>${escapeHtml(user.assignedArea)} (Currently Assigned)</option>` + optionsHTML;
   }
+
+  return optionsHTML;
+}
+
+window.editUserRole = async (userId) => {
+  const user = users.find(u => u.user_id === userId);
+  if (!user) return;
+  
+  const jurisdictions = await loadJurisdictionsList();
+  
+  const optionsHTML = areaOptionsHTML(jurisdictions, user.assignedArea);
 
   showModal({
     title: `User Role & Area Allocation: ${user.name}`,
@@ -311,6 +322,137 @@ window.editUserRole = async (userId) => {
     }
   });
 };
+
+// ── Add user: an account with a role (POST /admin/users) ────────────────────
+// Same role and area fields as "Change Role / Area"; the server makes a
+// temporary password, shown here once for the admin to pass on.
+async function openAddUser() {
+  const jurisdictions = await loadJurisdictionsList();
+  showModal({
+    title: 'Add user',
+    content: `
+      <form id="add-user-form" novalidate>
+        <div class="form-group">
+          <label class="form-label font-semibold" for="add-user-name">Full name <span class="required">*</span></label>
+          <input id="add-user-name" class="form-control" maxlength="100" autocomplete="off" placeholder="e.g. Asha Patil">
+        </div>
+        <div class="form-group">
+          <label class="form-label font-semibold" for="add-user-email">Email <span class="required">*</span></label>
+          <input id="add-user-email" type="email" class="form-control" autocomplete="off" placeholder="name@example.com">
+        </div>
+        <div class="form-group">
+          <label class="form-label font-semibold" for="add-user-role">Role <span class="required">*</span></label>
+          <select id="add-user-role" class="form-control">
+            <option value="citizen">Citizen</option>
+            <option value="coordinator_area">Area Coordinator</option>
+            <option value="coordinator_general">General Coordinator</option>
+            <option value="director">Director</option>
+            <option value="admin">Admin</option>
+          </select>
+          <div class="form-hint" id="add-user-role-hint" style="margin-top:6px;"></div>
+        </div>
+        <div class="form-group" id="add-user-area-group" style="display:none;">
+          <label class="form-label font-semibold" for="add-user-area">Allocated Region / Ward <span class="required">*</span></label>
+          <select id="add-user-area" class="form-control">
+            <option value="">-- Select Allocated Area / Jurisdiction --</option>
+            ${areaOptionsHTML(jurisdictions)}
+            <option value="__custom__">➕ Other / Custom Area Name...</option>
+          </select>
+          <input type="text" id="add-user-custom-area" class="form-control" style="display:none; margin-top:8px;" placeholder="Type custom jurisdiction or ward name (e.g. Kothrud, Sector 5)...">
+        </div>
+        <div class="form-hint">A temporary password is created for them and shown to you once. They can change it on their Profile page.</div>
+      </form>
+    `,
+    footer: `
+      <button class="btn btn-ghost" id="add-user-cancel">Cancel</button>
+      <button class="btn btn-primary" id="add-user-save">Create account</button>
+    `,
+  });
+
+  const roleSelect = document.getElementById('add-user-role');
+  const areaGroup = document.getElementById('add-user-area-group');
+  const areaSelect = document.getElementById('add-user-area');
+  const customInput = document.getElementById('add-user-custom-area');
+  const roleHint = document.getElementById('add-user-role-hint');
+  const HINTS = {
+    citizen: 'Reports problems and follows their own requests.',
+    coordinator_area: 'Reviews and handles requests in one ward.',
+    coordinator_general: 'Handles requests that have no ward.',
+    director: 'Gives final approval and sees every ward.',
+    admin: 'Manages users, modules and Civic Buzz review.',
+  };
+  const syncRole = () => {
+    areaGroup.style.display = roleSelect.value === 'coordinator_area' ? 'block' : 'none';
+    roleHint.textContent = HINTS[roleSelect.value] || '';
+  };
+  roleSelect.addEventListener('change', syncRole);
+  syncRole();
+  areaSelect.addEventListener('change', () => {
+    customInput.style.display = areaSelect.value === '__custom__' ? 'block' : 'none';
+    if (areaSelect.value === '__custom__') customInput.focus();
+  });
+  document.getElementById('add-user-cancel').addEventListener('click', closeModal);
+
+  document.getElementById('add-user-save').addEventListener('click', async () => {
+    const name = document.getElementById('add-user-name').value.trim();
+    const email = document.getElementById('add-user-email').value.trim();
+    const role = roleSelect.value;
+    let area = areaSelect.value === '__custom__' ? customInput.value.trim() : areaSelect.value;
+    if (!name) return toastError('Enter their full name');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return toastError('Enter a valid email address');
+    if (role === 'coordinator_area' && !area) return toastError('Choose the ward this coordinator handles');
+
+    const btn = document.getElementById('add-user-save');
+    btn.disabled = true;
+    btn.textContent = 'Creating...';
+    try {
+      const res = await apiAdmin.createUser({ name, email, role, assignedArea: role === 'coordinator_area' ? area : null });
+      showCreatedUser(res.data.user, res.data.temporary_password);
+      loadUsers();
+    } catch (err) {
+      toastError(err.message || 'Could not create the account');
+      btn.disabled = false;
+      btn.textContent = 'Create account';
+    }
+  });
+}
+
+const ROLE_NAMES = {
+  citizen: 'Citizen',
+  coordinator_area: 'Area Coordinator',
+  coordinator_general: 'General Coordinator',
+  director: 'Director',
+  admin: 'Admin',
+};
+
+function showCreatedUser(user, password) {
+  showModal({
+    title: 'Account created',
+    content: `
+      <p style="margin-bottom:12px;"><strong>${escapeHtml(user.name)}</strong> (${escapeHtml(user.email)}) can now sign in as <strong>${escapeHtml(ROLE_NAMES[user.role] || formatRole(user.role))}</strong>${user.role === 'coordinator_area' && user.assignedArea ? ` for <strong>${escapeHtml(user.assignedArea)}</strong>` : ''}.</p>
+      <label class="form-label font-semibold" for="created-user-password">Temporary password</label>
+      <div style="display:flex; gap:8px;">
+        <input id="created-user-password" class="form-control" readonly value="${escapeHtml(password)}" style="font-family:monospace; font-size:15px; letter-spacing:1px;">
+        <button type="button" class="btn btn-secondary" id="copy-password-btn">Copy</button>
+      </div>
+      <div class="alert alert-warning" style="margin-top:12px; font-size:13px;">
+        This is shown only now. Pass it to them privately; they should change it on their Profile page after signing in.
+      </div>
+    `,
+    footer: `<button class="btn btn-primary" id="created-user-done">Done</button>`,
+  });
+  document.getElementById('created-user-done').addEventListener('click', closeModal);
+  document.getElementById('copy-password-btn').addEventListener('click', async () => {
+    const input = document.getElementById('created-user-password');
+    try {
+      await navigator.clipboard.writeText(input.value);
+      toastSuccess('Password copied');
+    } catch {
+      input.select();
+      toastError('Copy did not work here; the password is selected, press Ctrl+C');
+    }
+  });
+}
 
 function formatRole(role) {
   if (!role) return 'Unknown';
