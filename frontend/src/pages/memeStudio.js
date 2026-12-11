@@ -46,21 +46,12 @@ let state = {
 export async function renderMemeStudio({ issueId }) {
   if (!requireAuth(navigate)) return;
 
-  // Citizens create civic memes; staff moderate them (the server allows creating
-  // and submitting to citizens only). Say so instead of a studio that cannot save.
+  // The studio is for citizens only (the server lets only citizens create and
+  // submit memes; staff moderate). Nobody else is offered it, and anyone else
+  // who opens the address goes to their own home page.
   const viewer = getUser();
   if (!viewer || viewer.role !== 'citizen') {
-    document.getElementById('app').innerHTML = renderLayout(`
-      <div class="page-header mb-4">
-        <h1>Civic Buzz Studio</h1>
-        <p class="text-secondary" style="margin-top:4px;">Citizens create civic memes about the issues they raise. Staff review them before anything is published.</p>
-      </div>
-      <div class="card"><div class="card-body" style="padding:20px;">
-        <p style="margin-bottom:12px;">Creating memes is for citizens. Your role reviews them before they are published.</p>
-        <a href="/buzz" class="btn btn-primary">Go to Civic Buzz</a>
-      </div></div>
-    `, 'Civic Buzz Studio');
-    attachLayoutEvents();
+    navigate('/dashboard');
     return;
   }
 
