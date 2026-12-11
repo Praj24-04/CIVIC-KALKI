@@ -588,6 +588,29 @@ describe('Civic Buzz Feature Suite', () => {
       expect(res.body.image_url).toMatch(/^\/uploads\/buzz-card-/);
     });
 
+    it('accepts a large photo card (JPEG), but only real PNG / JPEG / WebP data', async () => {
+      // A rendered card with a photo: ~3 MB of JPEG, above the 1 MB limit of other routes.
+      const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(3 * 1024 * 1024, 7)]);
+      const big = await request(app).post('/buzz/upload-image').set(citizen1.headers)
+        .send({ image_data: `data:image/jpeg;base64,${jpeg.toString('base64')}` });
+      expect(big.status).toBe(200);
+      expect(big.body.image_url).toMatch(/^\/uploads\/buzz-card-.+\.jpg$/);
+      require('fs').rmSync(require('path').join(__dirname, '..', big.body.image_url), { force: true });
+
+      const svg = await request(app).post('/buzz/upload-image').set(citizen1.headers)
+        .send({ image_data: `data:image/svg+xml;base64,${Buffer.from('<svg onload="alert(1)"/>').toString('base64')}` });
+      expect(svg.status).toBe(400);
+      const lying = await request(app).post('/buzz/upload-image').set(citizen1.headers)
+        .send({ image_data: `data:image/png;base64,${Buffer.from('<html>not a png</html>').toString('base64')}` });
+      expect(lying.status).toBe(400);
+    });
+
+    it('other routes keep the 1 MB body limit', async () => {
+      const res = await request(app).post('/buzz/captions').set(citizen1.headers)
+        .send({ filler: 'x'.repeat(2 * 1024 * 1024) });
+      expect(res.status).toBe(413);
+    });
+
     it('filters drafts for authenticated user', async () => {
       const draftPost = await prisma.buzzPost.create({
         data: {

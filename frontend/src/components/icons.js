@@ -6,7 +6,7 @@
 import {
   Trash2, Lightbulb, Construction, Droplets, Sprout, HandHeart, BookOpen,
   ClipboardList, MapPin, LoaderCircle, Camera, FileText, Languages,
-  Zap, TriangleAlert, CircleCheck, Timer, Check, X, Star, Minus, CircleAlert, CircleQuestionMark, Circle,
+  Upload, Zap, TriangleAlert, CircleCheck, Timer, Check, X, Star, Minus, CircleAlert, CircleQuestionMark, Circle,
 } from 'lucide';
 
 export const ICONS = {
@@ -23,6 +23,7 @@ export const ICONS = {
   photo: Camera,
   file: FileText,
   languages: Languages,
+  upload: Upload,
   zap: Zap,
   alert: TriangleAlert,
   checkCircle: CircleCheck,

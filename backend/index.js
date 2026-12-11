@@ -64,6 +64,10 @@ const memeRoutes  = require('./routes/meme');           // Civic Meme Studio
 const buzzRoutes  = require('./routes/buzz');           // Civic Buzz
 
 // ── Body parsing (limit set to prevent oversized payloads) ──
+// A rendered Civic Buzz card carries the citizen's photo, so its upload is
+// larger than any other JSON body; only that route gets the higher limit
+// (the route itself caps the decoded image at 10 MB).
+app.use('/buzz/upload-image', express.json({ limit: '8mb' }));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 

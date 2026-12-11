@@ -262,8 +262,22 @@ router.post('/upload-image', verifyToken, citizenOnly, async (req, res, next) =>
       return res.status(400).json({ success: false, message: 'image_data must be a valid base64 image data URL.' });
     }
 
-    const ext = matches[1] === 'jpeg' ? 'jpg' : matches[1];
+    // Cards are served to anyone, so only plain raster images: no SVG, which can
+    // carry scripts. The bytes must match the declared type.
+    const SIGNATURES = {
+      png: (b) => b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47,
+      jpeg: (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+      webp: (b) => b.length > 12 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP',
+    };
+    const kind = matches[1].toLowerCase() === 'jpg' ? 'jpeg' : matches[1].toLowerCase();
+    if (!SIGNATURES[kind]) {
+      return res.status(400).json({ success: false, message: 'Only PNG, JPEG or WebP images can be uploaded.' });
+    }
+    const ext = kind === 'jpeg' ? 'jpg' : kind;
     const buffer = Buffer.from(matches[2], 'base64');
+    if (!SIGNATURES[kind](buffer)) {
+      return res.status(400).json({ success: false, message: 'The image data does not match its declared type.' });
+    }
     if (buffer.length > 10 * 1024 * 1024) {
       return res.status(400).json({ success: false, message: 'Image size exceeds 10MB limit.' });
     }
