@@ -17,9 +17,12 @@ const fs      = require('fs');
 const prisma             = require('../db');
 const { verifyToken, checkRole } = require('../middleware/auth');
 
-// Only citizens create posts, upvote and follow. Staff moderate (Report) and
-// read impact (stats); see docs/ROLE_MATRIX.md.
+// Only citizens create posts, upvote and follow. Anyone signed in may Report a
+// post; staff read impact (stats). Only the admin reviews posts: the review list,
+// taking a post down and restoring it. See docs/ROLE_MATRIX.md.
 const citizenOnly = checkRole(['citizen']);
+const adminOnly = checkRole(['admin']);
+const isAdmin = (user) => Boolean(user && user.role === 'admin');
 const { buzzSafetyCheck }    = require('../services/buzzSafety');
 const { generateBuzzCaptions } = require('../services/buzzCaption');
 
@@ -88,7 +91,14 @@ router.get('/', async (req, res, next) => {
     const userId = req.user?.user_id ? Number(req.user.user_id) : null;
 
     let where = { status: 'published' };
-    if (req.query.status === 'draft') {
+    // Admin review list: posts taken down (by the admin or by 3 reports) and live
+    // posts that someone reported.
+    const review = req.query.review === '1' || req.query.review === 'true';
+    if (review) {
+      if (!userId) return res.status(401).json({ success: false, message: 'Authentication required.' });
+      if (!isAdmin(req.user)) return res.status(403).json({ success: false, message: 'Only the admin reviews Civic Buzz posts.' });
+      where = { OR: [{ status: 'hidden' }, { status: 'published', reports: { some: {} } }] };
+    } else if (req.query.status === 'draft') {
       if (!userId) {
         return res.status(401).json({ success: false, message: 'Authentication required to view drafts.' });
       }
@@ -122,6 +132,7 @@ router.get('/', async (req, res, next) => {
           _count:  { select: { votes: true, follows: true } },
           votes:   userId ? { where: { user_id: userId }, select: { user_id: true } } : false,
           follows: userId ? { where: { user_id: userId }, select: { user_id: true } } : false,
+          reports: review ? { select: { reason: true, created_at: true }, orderBy: { created_at: 'desc' } } : false,
         },
       }),
       prisma.buzzPost.count({ where }),
@@ -159,7 +170,13 @@ router.get('/', async (req, res, next) => {
       p._linkedTitle  = ent?.name ?? null;
       p._linkedArea   = ent?.area ?? null;
       p._events       = eventCountsMap[p.id] ?? {};
-      return formatPost(p, userId);
+      const out = formatPost(p, userId);
+      if (review) {
+        out.status = p.status;
+        out.report_count = p.reports.length;
+        out.report_reasons = p.reports.map((r) => r.reason).filter(Boolean);
+      }
+      return out;
     });
 
     res.json({
@@ -194,10 +211,10 @@ router.get('/:id', async (req, res, next) => {
 
     if (!post) return res.status(404).json({ success: false, message: 'Post not found.' });
 
-    // Status permission check: if not published, only author or coordinators/admin can view
+    // Status permission check: if not published, only the author or the admin can view
     if (post.status !== 'published') {
       const isAuthor = userId && post.author_id === userId;
-      const isPrivileged = ['admin', 'coordinator_area', 'coordinator_general', 'director'].includes(req.user?.role);
+      const isPrivileged = isAdmin(req.user);
       if (!isAuthor && !isPrivileged) {
         return res.status(404).json({ success: false, message: 'Post not found or not published.' });
       }
@@ -638,6 +655,60 @@ router.post('/:id/report', verifyToken, async (req, res, next) => {
     }
 
     res.json({ success: true, message: 'Your report has been received. Thank you for keeping the community safe.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── POST /buzz/:id/moderate (admin only) ──────────────────────────────────────
+/**
+ * The admin's review of a live post. Posts go public directly (they pass the
+ * safety check when made); the admin takes one down afterwards, or restores it.
+ * Body: { action: 'take_down', note } | { action: 'restore' }
+ *  - take_down: published → hidden. The note is required and kept as the
+ *    admin's own report on the post, so the review list shows why.
+ *  - restore: hidden → published. The post's reports are cleared: they have
+ *    been reviewed, and they would otherwise hide it again at the next report.
+ */
+router.post('/:id/moderate', verifyToken, adminOnly, async (req, res, next) => {
+  try {
+    const postId = Number(req.params.id);
+    if (!Number.isInteger(postId) || postId <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid post id.' });
+    }
+    const { action } = req.body || {};
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+    if (!['take_down', 'restore'].includes(action)) {
+      return res.status(400).json({ success: false, message: "action must be 'take_down' or 'restore'." });
+    }
+    const post = await prisma.buzzPost.findUnique({ where: { id: postId }, select: { status: true } });
+    if (!post) return res.status(404).json({ success: false, message: 'Post not found.' });
+
+    if (action === 'take_down') {
+      if (post.status !== 'published') {
+        return res.status(409).json({ success: false, message: `Only a live post can be taken down; this one is "${post.status}".` });
+      }
+      if (!note) return res.status(400).json({ success: false, message: 'Say why the post is taken down.' });
+      const adminId = Number(req.user.user_id);
+      await prisma.$transaction([
+        prisma.buzzPost.update({ where: { id: postId }, data: { status: 'hidden' } }),
+        prisma.buzzReport.upsert({
+          where: { post_id_user_id: { post_id: postId, user_id: adminId } },
+          update: { reason: `Taken down by admin: ${note}` },
+          create: { post_id: postId, user_id: adminId, reason: `Taken down by admin: ${note}` },
+        }),
+      ]);
+      return res.json({ success: true, data: { id: postId, status: 'hidden' }, message: 'Post taken down.' });
+    }
+
+    if (post.status !== 'hidden') {
+      return res.status(409).json({ success: false, message: `Only a taken-down post can be restored; this one is "${post.status}".` });
+    }
+    await prisma.$transaction([
+      prisma.buzzPost.update({ where: { id: postId }, data: { status: 'published' } }),
+      prisma.buzzReport.deleteMany({ where: { post_id: postId } }),
+    ]);
+    return res.json({ success: true, data: { id: postId, status: 'published' }, message: 'Post restored.' });
   } catch (err) {
     next(err);
   }

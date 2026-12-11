@@ -133,7 +133,8 @@ async function run() {
   // 8. WorkflowMaster transitions (idempotent)
   const TRANSITIONS = [
     { trigger: 'draft', action: 'pending_review', stage: 'citizen' },
-    ...['coordinator_area', 'coordinator_general', 'admin'].flatMap((stage) => [
+    // Only the admin moderates civic memes (docs/PLAN.md "Civic Buzz: admin-only review").
+    ...['admin'].flatMap((stage) => [
       { trigger: 'pending_review', action: 'published', stage },
       { trigger: 'pending_review', action: 'rejected', stage },
       { trigger: 'published', action: 'under_review', stage },
@@ -156,6 +157,10 @@ async function run() {
       });
     }
   }
+  // Earlier seeds also let coordinators moderate; only the admin does now.
+  await prisma.workflowMaster.deleteMany({
+    where: { entity_type_id: entityType.entity_type_id, stage: { in: ['coordinator_area', 'coordinator_general'] } },
+  });
 
   // 9. SecurityRoles (RBAC entries on the form)
   const ROLES = [

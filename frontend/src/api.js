@@ -314,6 +314,9 @@ export const buzz = {
   generateCaptions: (body)            => request('POST',  '/buzz/captions', body),
   uploadImage:      (imageData)       => request('POST',  '/buzz/upload-image', { image_data: imageData }),
   report:           (id, reason)      => request('POST',  `/buzz/${id}/report`, { reason }),
+  // Admin only: posts go public directly; the admin takes one down or restores it.
+  reviewList:       (params = {})     => request('GET',   `/buzz?${new URLSearchParams({ ...params, review: '1' })}`),
+  moderate:         (id, action, note) => request('POST', `/buzz/${id}/moderate`, { action, note }),
 };
 
 export const health = () => request('GET', '/health');

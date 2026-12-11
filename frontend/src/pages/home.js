@@ -420,8 +420,8 @@ export function renderHome() {
           <div class="ck-buzz-cta" style="display:flex; flex-direction:column; align-items:center; gap:12px;">
             <p>These aren't just memes. These are real issues waiting to be fixed.</p>
             <div style="display:flex; gap:12px; flex-wrap:wrap; justify-content:center;">
-              ${canBuzzParticipate() ? `<a href="/meme/studio" class="ck-btn-hero" style="background:linear-gradient(135deg, #f59e0b, #ef4444); border:none; color:#fff;">
-                Open Civic Buzz Studio
+              ${canBuzzParticipate() ? `<a href="/buzz" class="ck-btn-hero" style="background:linear-gradient(135deg, #f59e0b, #ef4444); border:none; color:#fff;">
+                Open Civic Buzz
               </a>` : ''}
               <a href="/signup" class="ck-btn-hero">Report Yours. We'll Actually Fix It. →</a>
             </div>

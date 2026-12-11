@@ -1095,7 +1095,6 @@ async function renderCoordinatorAreaDash(container, user) {
             <div class="ws-panel-head"><div><h2>Shortcuts</h2></div></div>
             <div class="ws-actions">
               ${ward ? actionHtml(`/entities?area=${encodeURIComponent(ward)}`, ICON.list, 'Ward records', `Everything filed in ${ward}`) : ''}
-              ${actionHtml('/buzz?tab=review', ICON.buzz, 'Civic Buzz review', 'Posts waiting for moderation')}
               ${actionHtml('/reports', ICON.chart, 'Reports', 'Counts by status and area, with export')}
             </div>
           </section>
@@ -1165,7 +1164,6 @@ async function renderCoordinatorGeneralDash(container, user) {
             <div class="ws-panel-head"><div><h2>Shortcuts</h2></div></div>
             <div class="ws-actions">
               ${actionHtml('/entities', ICON.list, 'All records', 'Browse every module and ward')}
-              ${actionHtml('/buzz?tab=review', ICON.buzz, 'Civic Buzz review', 'Posts waiting for moderation')}
               ${actionHtml('/reports', ICON.chart, 'Reports', 'Counts by status and area, with export')}
             </div>
           </section>
@@ -1355,6 +1353,7 @@ async function renderAdminDash(container, user, metaData) {
             <div class="ws-actions">
               ${actionHtml('/module-builder', ICON.build, 'Module builder', 'Form, workflow, rule and report, no code')}
               ${actionHtml('/admin', ICON.users, 'Users and roles', 'Change a role or assign a ward')}
+              ${actionHtml('/buzz?filter=review', ICON.buzz, 'Civic Buzz review', 'Reported and taken-down posts')}
               ${actionHtml('/governance', ICON.shield, 'Governance Intelligence', 'Control gaps and process health')}
               ${actionHtml('/reports', ICON.chart, 'Reports', 'Run and export')}
             </div>

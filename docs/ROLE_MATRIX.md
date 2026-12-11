@@ -41,9 +41,14 @@ Signed-out requests get 401. Backend: `checkRole(['director','admin'])` in `back
 | Follow (`POST /buzz/:id/follow`) | Yes | 403 | 403 | 403 | 403 |
 | Report a post (`POST /buzz/:id/report`) | Yes | Yes | Yes | Yes | Yes |
 | Impact view (`GET /buzz/:id/stats`) | Own posts | Yes | Yes | Yes | Yes |
+| Review list (`GET /buzz?review=1`) | 403 | 403 | 403 | 403 | Yes |
+| Take down / restore a post (`POST /buzz/:id/moderate`) | 403 | 403 | 403 | 403 | Yes |
+| Read a taken-down post (`GET /buzz/:id`) | Own posts | 404 | 404 | 404 | Yes |
+| Moderate a Meme Studio campaign (list, publish, reject, hold: `/meme/campaigns`) | 403 | 403 | 403 | 403 | Yes |
 
 - Backend: `checkRole(['citizen'])` on the create, vote and follow routes in `backend/routes/buzz.js`.
 - Frontend: Create, Upvote and Follow controls are hidden for every signed-in non-citizen (`canBuzzParticipate()` in `frontend/src/auth.js`). Signed-out visitors still see them and are asked to sign in.
-- Moderation of a Buzz post is the Report action: a post is hidden once three different users have reported it. There is no separate approve/reject queue for Buzz posts.
+- Posts go public directly (they pass the safety check when made). Only the admin reviews them afterwards: the Review tab on the Civic Buzz page lists reported and taken-down posts; the admin takes a post down (a note is required) or restores it (its reports are cleared as reviewed). Anyone signed in may Report a post; three different reports still hide it automatically, and the admin sees it under Review.
+- Residents' "Create Civic Meme" on a public record opens the Civic Buzz creator linked to that record. Staff see no meme or post creation controls.
 
-Tests: `backend/tests/buzz.test.js` ("Role gating"), `backend/tests/governanceIntelligence.test.js` ("Security & Access Control").
+Tests: `backend/tests/buzz.test.js` ("Role gating", "Admin-only review"), `backend/tests/governanceIntelligence.test.js` ("Security & Access Control").

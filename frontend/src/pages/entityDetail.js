@@ -6,6 +6,7 @@ import { showModal, closeModal } from '../components/modal.js';
 import { navigate } from '../router.js';
 import { getCapabilityPresentation, formatStatusLabel } from '../utils/terminology.js';
 import { renderReadOnlyMapHTML, initReadOnlyMaps } from '../components/ReadOnlyMap.js';
+import { openBuzzCreateModal } from '../components/CivicBuzzModal.js';
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, c =>
@@ -68,12 +69,17 @@ export async function renderEntityDetail({ id }) {
     // submit them; staff moderate), about issues the public can see: approved or a
     // later step, as the server decides it (workflow isPublic).
     const extraActions = document.getElementById('header-extra-actions');
+    // It opens the Civic Buzz creator linked to this record: posts go public
+    // directly after their safety check, and the admin reviews them afterwards.
     if (extraActions && user && user.role === 'citizen' && workflowMeta.isPublic && entity.entityType?.name !== 'Civic Campaign') {
       extraActions.innerHTML = `
-        <a href="/meme/studio/${entity.entity_id}" class="btn btn-secondary" style="display:inline-flex; align-items:center; gap:6px; font-weight:700; border-color:#f59e0b; color:#d97706; background:#fffbeb;">
+        <button type="button" id="create-civic-meme-btn" class="btn btn-secondary" style="display:inline-flex; align-items:center; gap:6px; font-weight:700; border-color:#f59e0b; color:#d97706; background:#fffbeb;">
           <span>⚡</span> Create Civic Meme
-        </a>
+        </button>
       `;
+      document.getElementById('create-civic-meme-btn').addEventListener('click', () => {
+        openBuzzCreateModal(entity.entity_id, () => toastSuccess('Your Civic Buzz post is live.'));
+      });
     }
     renderContent(document.getElementById('detail-content'), entity, values, audit, lineage, workflowMeta, moduleReports, user);
   } catch (err) {

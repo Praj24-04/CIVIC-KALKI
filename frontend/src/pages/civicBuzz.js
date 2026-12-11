@@ -19,6 +19,10 @@ import { openBuzzDetailModal, openBuzzCreateModal } from '../components/CivicBuz
 import { openBuzzShareModal } from '../components/CivicBuzzShare.js';
 import { BI } from '../components/CivicBuzzIcons.js';
 import { navigate } from '../router.js';
+import { showModal, closeModal } from '../components/modal.js';
+
+// Only the admin reviews Civic Buzz: the Review tab, taking a post down, restoring it.
+const isAdminViewer = () => getUser()?.role === 'admin';
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, (c) =>
@@ -28,7 +32,7 @@ function escapeHtml(str) {
 
 const DEFAULT_MEME_BG = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="%231e293b"/><stop offset="50%" stop-color="%230f172a"/><stop offset="100%" stop-color="%23ea580c"/></linearGradient></defs><rect width="600" height="400" fill="url(%23g)"/><text x="50%" y="46%" font-family="system-ui,-apple-system,sans-serif" font-weight="900" font-size="28" fill="%23ffffff" text-anchor="middle" letter-spacing="1">CIVIC BUZZ</text><text x="50%" y="56%" font-family="system-ui,-apple-system,sans-serif" font-weight="600" font-size="15" fill="%23fdba74" text-anchor="middle">YOUTH-POWERED CIVIC CONVERSATION</text></svg>';
 
-let currentFilter = 'trending'; // 'trending' | 'newest' | 'following'
+let currentFilter = 'trending'; // 'trending' | 'newest' | 'following' | 'review' (admin)
 let loadedPosts = [];
 
 export async function renderCivicBuzz() {
@@ -37,8 +41,10 @@ export async function renderCivicBuzz() {
   // Check URL params for preselected post or filter
   const searchParams = new URLSearchParams(window.location.search);
   const filterParam = searchParams.get('filter');
-  if (['trending', 'newest', 'following'].includes(filterParam)) {
+  if (['trending', 'newest', 'following'].includes(filterParam) || (filterParam === 'review' && isAdminViewer())) {
     currentFilter = filterParam;
+  } else if (currentFilter === 'review' && !isAdminViewer()) {
+    currentFilter = 'trending';
   }
   const postIdParam = searchParams.get('post');
 
@@ -81,6 +87,10 @@ export async function renderCivicBuzz() {
           <button type="button" class="ck-buzz-chip ${currentFilter === 'following' ? 'active' : ''}" data-filter="following">
             <span style="display:inline-flex; align-items:center; gap:5px;">${BI.user(13)} Following</span>
           </button>
+          ${isAdminViewer() ? `
+          <button type="button" class="ck-buzz-chip ${currentFilter === 'review' ? 'active' : ''}" data-filter="review" title="Reported and taken-down posts">
+            <span style="display:inline-flex; align-items:center; gap:5px;">${BI.inbox(13)} Review</span>
+          </button>` : ''}
         </div>
 
         <div style="font-size:0.78rem; color:#64748b; font-weight:600;" id="ck-buzz-results-count">
@@ -143,11 +153,15 @@ async function loadGalleryPosts(autoOpenPostId = null) {
   if (countEl) countEl.textContent = 'Loading...';
 
   try {
-    const res = await buzz.list({ limit: 40, sort: currentFilter });
+    const res = currentFilter === 'review'
+      ? await buzz.reviewList({ limit: 40 })
+      : await buzz.list({ limit: 40, sort: currentFilter });
     loadedPosts = res.data || [];
 
     if (countEl) {
-      countEl.textContent = `${loadedPosts.length} civic conversation${loadedPosts.length === 1 ? '' : 's'}`;
+      countEl.textContent = currentFilter === 'review'
+        ? `${loadedPosts.length} post${loadedPosts.length === 1 ? '' : 's'} to review`
+        : `${loadedPosts.length} civic conversation${loadedPosts.length === 1 ? '' : 's'}`;
     }
 
     if (loadedPosts.length === 0) {
@@ -170,6 +184,14 @@ async function loadGalleryPosts(autoOpenPostId = null) {
 }
 
 function renderEmptyState(container) {
+  if (currentFilter === 'review') {
+    container.innerHTML = `
+      <div class="ck-buzz-empty-state-wrap">
+        <h3 style="font-size:1.15rem; font-weight:800; color:#0f172a; margin-bottom:6px;">Nothing to review</h3>
+        <p style="font-size:0.84rem; color:#64748b; max-width:440px; margin:0 auto;">Reported posts and posts you took down appear here.</p>
+      </div>`;
+    return;
+  }
   const isFollowingTab = currentFilter === 'following';
   container.innerHTML = `
     <div class="ck-buzz-empty-state-wrap">
@@ -268,6 +290,12 @@ function renderGrid(container, posts) {
             <span style="display:inline-flex; align-items:center; gap:3px;">${BI.share(12)} ${shares} shares</span>
           </div>
 
+          ${currentFilter === 'review' ? `
+          <div style="font-size:0.78rem; margin:6px 0; padding:6px 8px; border-radius:6px; background:${post.status === 'hidden' ? '#fef2f2' : '#fffbeb'}; color:#7c2d12;">
+            <strong>${post.status === 'hidden' ? 'Taken down' : 'Live'}</strong> · ${post.report_count || 0} report${post.report_count === 1 ? '' : 's'}
+            ${(post.report_reasons || []).slice(0, 3).map((r) => `<div style="margin-top:2px;">“${escapeHtml(r)}”</div>`).join('')}
+          </div>` : ''}
+
           <!-- Quick Action Buttons -->
           <div class="ck-buzz-card-bottom-bar">
             ${canBuzzParticipate() ? `
@@ -276,6 +304,14 @@ function renderGrid(container, posts) {
               <span>${post.has_voted ? 'Upvoted' : 'Upvote'}</span>
             </button>
             ` : ''}
+
+            ${isAdminViewer() ? (post.status === 'hidden' ? `
+            <button type="button" class="ck-buzz-quick-share-btn" data-action="admin-restore" style="color:#15803d;">
+              <span>Restore</span>
+            </button>` : `
+            <button type="button" class="ck-buzz-quick-share-btn" data-action="admin-take-down" style="color:#b91c1c;">
+              <span>Take down</span>
+            </button>`) : ''}
 
             <button type="button" class="ck-buzz-quick-share-btn" data-action="quick-share" data-post-id="${post.id}">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
@@ -287,7 +323,10 @@ function renderGrid(container, posts) {
     `;
   }).join('');
 
-  // Attach event delegation for card clicks
+  // Attach event delegation for card clicks, once: the container stays while the
+  // list reloads, and a second listener would handle every click twice.
+  if (container.dataset.cardClicksBound === '1') return;
+  container.dataset.cardClicksBound = '1';
   container.addEventListener('click', async (e) => {
     const card = e.target.closest('.ck-buzz-card');
     if (!card) return;
@@ -314,6 +353,24 @@ function renderGrid(container, posts) {
       return;
     }
 
+    // Admin: take down (with a note) or restore
+    if (e.target.closest('[data-action="admin-take-down"]')) {
+      e.stopPropagation();
+      openTakeDownModal(post);
+      return;
+    }
+    if (e.target.closest('[data-action="admin-restore"]')) {
+      e.stopPropagation();
+      try {
+        await buzz.moderate(post.id, 'restore');
+        toastSuccess('Post restored. It is public again.');
+        loadGalleryPosts();
+      } catch (err) {
+        toastError(err.message || 'Could not restore the post');
+      }
+      return;
+    }
+
     // Quick share
     const shareBtn = e.target.closest('[data-action="quick-share"]');
     if (shareBtn) {
@@ -324,6 +381,36 @@ function renderGrid(container, posts) {
 
     // Open detail modal on media or title click
     openBuzzDetailModal(post, (updated) => updateCardInGrid(updated));
+  });
+}
+
+// The admin's note is required: it is kept with the post and shown in Review.
+function openTakeDownModal(post) {
+  showModal({
+    title: 'Take down this post',
+    content: `
+      <p style="font-size:0.88rem; color:var(--text-secondary); margin-bottom:10px;">It leaves the public feed at once. You can restore it later from Review.</p>
+      <label class="form-label" for="buzz-take-down-note">Why is it taken down? <span class="required">*</span></label>
+      <textarea id="buzz-take-down-note" class="form-control" rows="3" placeholder="For example: shows a private house number."></textarea>`,
+    footer: `
+      <button class="btn btn-ghost" id="buzz-take-down-cancel">Cancel</button>
+      <button class="btn btn-danger" id="buzz-take-down-confirm">Take down</button>`,
+  });
+  document.getElementById('buzz-take-down-cancel').addEventListener('click', closeModal);
+  document.getElementById('buzz-take-down-confirm').addEventListener('click', async () => {
+    const note = document.getElementById('buzz-take-down-note').value.trim();
+    if (!note) {
+      toastError('Say why the post is taken down');
+      return;
+    }
+    try {
+      await buzz.moderate(post.id, 'take_down', note);
+      closeModal();
+      toastSuccess('Post taken down.');
+      loadGalleryPosts();
+    } catch (err) {
+      toastError(err.message || 'Could not take the post down');
+    }
   });
 }
 

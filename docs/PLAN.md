@@ -101,6 +101,18 @@ Plan, no new tables, pages or controllers:
 
 **Done 11 Dec.** Checked in the browser on a new Kothrud grievance: "Mark as Fixed" is refused without a photo, the photo previews before sending, and the citizen sees the note and photo above "Yes, It Is Fixed" / "Not Fixed: Reopen". `tests/resolution.test.js` now covers missing and wrong-type photos (nothing kept on disk), the saved files and audit row, who sees the photos, and that the proof field is not part of filing. A non-allowed file type on any upload is now a 400 with its message instead of a 500.
 
+## Civic Buzz: admin-only review (agreed 11 Dec)
+
+Decision (user, 11 Dec): posts and memes go public directly (they pass the safety checks when made); only the admin reviews them afterwards and takes down what should not stay, or restores it.
+
+Plan, no new tables, pages or controllers:
+- `POST /buzz/:id/moderate` (admin only): `take_down` (published → hidden, note required, kept as the admin's BuzzReport) or `restore` (hidden → published; the post's reports are cleared as reviewed). `GET /buzz?review=1` (admin only): hidden and reported posts with report count and reasons. Hidden posts are readable by their author and the admin only (before: also coordinators and director). The 3-report auto-hide stays as a safety net; the admin sees those posts under Review.
+- Meme Studio moderation (`/meme/campaigns` list, publish / reject / hold, photos and impact of unpublished memes) becomes admin only; coordinators lose it. `npm run assistant:upgrade` removes the coordinator moderation rows of Civic Campaign; seeding creates admin rows only.
+- Civic Buzz page: "Review" chip and Take down / Restore on cards, admin only. Admin home links to it; the coordinators' broken "Civic Buzz review" link is removed.
+- Residents: "Create Civic Meme" on a record opens the working Civic Buzz creator linked to that record; the homepage "Open Civic Buzz Studio" link goes to Civic Buzz. The Meme Studio (submissions shown nowhere) is no longer linked.
+
+**Done 11 Dec.** Checked in the browser: the admin takes a post down (refused without a note), finds it under Review with the note, and restores it; coordinators and residents see no review controls, and `?filter=review` gives them the normal feed; the resident's "Create Civic Meme" opens the creator with the record preselected. Also fixed: the Civic Buzz page attached another click handler each time the list reloaded, so after switching tabs one Upvote click was sent several times. New tests in `tests/buzz.test.js` ("Admin-only review").
+
 ## Tier 1 — correctness and a demo that cannot fail
 
 Recommended order: DR1 first (it gives every later slice a working local test loop), then B1, B2, S1, S2, A1, A2.
