@@ -14,11 +14,15 @@
  *   - a module's assistant_config row, only if it has none;
  *   - the workflow rows that let a citizen escalate a grievance (seed.js
  *     ESCALATION_TRANSITIONS), only those missing.
+ *   - the workflow rows for the resolution steps after approval (seed.js
+ *     RESOLUTION_TRANSITIONS: work started, fixed, confirmed or reopened).
+ * The one removal: the coordinators' moderation steps of Civic Campaign, since
+ * only the admin moderates civic memes (docs/PLAN.md "Civic Buzz: admin-only review").
  * Running it twice changes nothing the second time.
  */
 
 const prisma = require('../db');
-const { MODULE_DEFINITIONS, ASSISTANT_CONFIG, seedEscalation } = require('../seed');
+const { MODULE_DEFINITIONS, ASSISTANT_CONFIG, seedEscalation, seedResolution } = require('../seed');
 
 async function upgrade({ log = console.log } = {}) {
   const report = { descriptions: 0, chatSettings: 0, fieldsAdded: 0, configRows: 0 };
@@ -99,8 +103,18 @@ async function upgrade({ log = console.log } = {}) {
   }
 
   const workflowRows = await seedEscalation(prisma);
+  const resolutionRows = await seedResolution(prisma);
 
-  log(`Civic assistant settings upgraded: ${report.descriptions} description(s), ${report.chatSettings} field setting(s), ${report.fieldsAdded} new field(s), ${report.configRows} module setting row(s), ${workflowRows} escalation workflow row(s). Nothing was deleted.`);
+  // Only the admin moderates civic memes now: remove the coordinators' moderation
+  // steps from Civic Campaign (docs/PLAN.md "Civic Buzz: admin-only review").
+  const memeModeration = await prisma.workflowMaster.deleteMany({
+    where: {
+      entityType: { name: 'Civic Campaign' },
+      stage: { in: ['coordinator_area', 'coordinator_general'] },
+    },
+  });
+
+  log(`Civic assistant settings upgraded: ${report.descriptions} description(s), ${report.chatSettings} field setting(s), ${report.fieldsAdded} new field(s), ${report.configRows} module setting row(s), ${workflowRows} escalation workflow row(s), ${resolutionRows} resolution workflow row(s). Removed ${memeModeration.count} coordinator meme-moderation row(s); nothing else was deleted.`);
   return report;
 }
 

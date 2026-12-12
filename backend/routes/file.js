@@ -11,7 +11,6 @@
  */
 
 const express = require('express');
-const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const router = express.Router();
@@ -19,46 +18,10 @@ const prisma = require('../db');
 const { verifyToken } = require('../middleware/auth');
 const { assertCanWriteEntity, writeAudit, assertCanReadEntityData, assertOwnerOrStaff } = require('../services/entityAccess');
 
-// ── Ensure uploads directory exists ──────────────────────────────────────────
-const UPLOAD_DIR = path.join(__dirname, '..', 'uploads');
-if (!fs.existsSync(UPLOAD_DIR)) {
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-}
-
-// ── Multer configuration ─────────────────────────────────────────────────────
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-  filename: (_req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e6);
-    const ext = path.extname(file.originalname);
-    const safeName = file.originalname
-      .replace(ext, '')
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-      .substring(0, 60);
-    cb(null, `${safeName}-${uniqueSuffix}${ext}`);
-  },
-});
-
-const ALLOWED_MIME_TYPES = [
-  'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml',
-  'application/pdf',
-  'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'text/plain', 'text/csv',
-  'application/zip', 'application/x-zip-compressed',
-];
-
-const upload = multer({
-  storage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB max
-  fileFilter: (_req, file, cb) => {
-    if (ALLOWED_MIME_TYPES.includes(file.mimetype)) {
-      cb(null, true);
-    } else {
-      cb(new Error(`File type "${file.mimetype}" is not allowed. Accepted: images, PDF, Word, Excel, CSV, text, ZIP.`));
-    }
-  },
-});
+// Upload folder, size and type limits: shared with the workflow step that takes
+// photos (POST /entities/:id/transition). See services/uploadStorage.js.
+const { UPLOAD_DIR, upload, discardUploadedFiles } = require('../services/uploadStorage');
+const { isStepField } = require('../services/stepFields');
 
 // ── Helper ───────────────────────────────────────────────────────────────────
 function createError(message, statusCode) {
@@ -80,12 +43,6 @@ function parsePositiveInt(value, fieldName) {
 // Upload files for an entity parameter.
 // Form fields: entity_id, parameter_id  |  File field: files (multipart)
 // ─────────────────────────────────────────────────────────────────────────────
-// Remove files multer already wrote when the request is then refused.
-function discardUploadedFiles(files) {
-  for (const file of files || []) {
-    if (file && file.path) fs.unlink(file.path, () => {});
-  }
-}
 
 router.post('/upload', verifyToken, upload.array('files', 5), async (req, res, next) => {
   try {
@@ -111,6 +68,10 @@ router.post('/upload', verifyToken, upload.array('files', 5), async (req, res, n
     // Verify parameter exists and is a file type
     const param = await prisma.parameterMaster.findUnique({ where: { parameter_id: parsedParamId } });
     if (!param) return next(createError(`Parameter ${parsedParamId} not found.`, 404));
+    if (isStepField(param)) {
+      discardUploadedFiles(req.files);
+      return next(createError(`"${param.label || param.field_key}" is added only with its workflow step (for example "Mark as Fixed").`, 400));
+    }
 
     if (!req.files || req.files.length === 0) {
       return next(createError('No files were uploaded.', 400));

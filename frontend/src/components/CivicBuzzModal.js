@@ -6,21 +6,23 @@
  *    share modal, view issue, join/volunteer (if initiative), report issue.
  *
  * 2. openBuzzCreateModal:
- *    5-Step Wizard Modal for creating a Civic Buzz post:
+ *    6-Step Wizard Modal for creating a Civic Buzz post:
  *    - Step 1: Choose type (meme / awareness / initiative / share issue)
  *    - Step 2: Pick linked issue/initiative from user's own and followed items with search
- *    - Step 3: Choose style (funny / informative / emotional)
- *    - Step 4: Call POST /buzz/captions -> show 3 caption options -> editable freely
- *    - Step 5: Render card to PNG via html-to-image -> Preview actual card -> Publish or Save as Draft
+ *    - Step 3: Photo of the situation: take one with the camera or upload one (optional)
+ *    - Step 4: Choose style (funny / informative / emotional)
+ *    - Step 5: Call POST /buzz/captions -> show 3 caption options -> editable freely
+ *    - Step 6: Render card (photo as background) to an image -> Preview -> Publish or Save as Draft
  */
 
-import { buzz, entities as apiEntities } from '../api.js';
+import { buzz, entities as apiEntities, mediaUrl } from '../api.js';
 import { toastSuccess, toastError, toastWarning } from './toast.js';
 import { getUser, canBuzzParticipate } from '../auth.js';
 import { navigate } from '../router.js';
 import { openBuzzShareModal } from './CivicBuzzShare.js';
-import { renderCardHtml, renderTemplateToPng, DEFAULT_CIVIC_BG } from './CivicBuzzTemplates.js';
+import { renderCardHtml, renderTemplateToImage, DEFAULT_CIVIC_BG } from './CivicBuzzTemplates.js';
 import { BI } from './CivicBuzzIcons.js';
+import { icon } from './icons.js';
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, (c) =>
@@ -38,7 +40,9 @@ export async function openBuzzDetailModal(post, onUpdate = null) {
 
   const user = getUser();
   const isInitiative = post.linked_type === 'initiative';
-  const imgUrl = post.image_url || DEFAULT_CIVIC_BG;
+  // An uploaded card already carries its caption and labels; draw them only without one.
+  const card = mediaUrl(post.image_url);
+  const imgUrl = card || DEFAULT_CIVIC_BG;
 
   const modalRoot = document.createElement('div');
   modalRoot.id = 'ck-buzz-detail-modal-root';
@@ -59,7 +63,7 @@ export async function openBuzzDetailModal(post, onUpdate = null) {
           <button type="button" class="ck-buzz-icon-btn" id="ck-modal-report-btn" title="Report this post" aria-label="Report this post">
             <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2zm9-13.5V9"/></svg>
           </button>
-          <button type="button" class="ck-buzz-close-btn" id="ck-modal-close-btn" aria-label="Close modal">✕</button>
+          <button type="button" class="ck-buzz-close-btn" id="ck-modal-close-btn" aria-label="Close modal">${icon('close', { size: 18 })}</button>
         </div>
       </div>
 
@@ -67,7 +71,8 @@ export async function openBuzzDetailModal(post, onUpdate = null) {
       <div class="ck-buzz-modal-body">
         <!-- Media / Card Showcase -->
         <div class="ck-buzz-modal-meme-frame">
-          <img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(post.caption)}" class="ck-buzz-modal-img" onerror="this.src='${DEFAULT_CIVIC_BG}'" />
+          <img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(post.caption)}" class="ck-buzz-modal-img" onerror="this.onerror=null; this.src='${escapeHtml(DEFAULT_CIVIC_BG)}'" />
+          ${card ? '' : `
           <div class="ck-buzz-modal-scrim"></div>
           <div class="ck-buzz-modal-meme-caption">
             ${escapeHtml(post.caption)}
@@ -76,7 +81,7 @@ export async function openBuzzDetailModal(post, onUpdate = null) {
           <div class="ck-card-watermark">
             <span class="ck-wm-flame">${BI.flame(14, 'var(--primary)')}</span>
             <span class="ck-wm-brand">CIVIC-KALKI</span>
-          </div>
+          </div>`}
         </div>
 
         <!-- Meta and Linked Issue Banner -->
@@ -347,6 +352,37 @@ export async function openBuzzDetailModal(post, onUpdate = null) {
 // 5-STEP MODAL WIZARD: CREATE CIVIC BUZZ POST
 // ─────────────────────────────────────────────────────────────────────────────
 
+const STEP_LABELS = ['Type', 'Issue', 'Photo', 'Style', 'Caption', 'Preview'];
+const PHOTO_MAX_SIDE = 1600;
+
+/** Draw an image or video frame scaled so its longest side is at most PHOTO_MAX_SIDE; JPEG data URL. */
+function drawResized(source, width, height) {
+  const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(width, height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
+/** A picked or captured photo file → resized JPEG data URL (metadata such as GPS is not kept). */
+async function photoToDataUrl(file) {
+  if (!/^image\//.test(file.type || '')) throw new Error('Choose a photo (JPEG, PNG or WebP).');
+  if (file.size > 25 * 1024 * 1024) throw new Error('That photo is larger than 25 MB.');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('This browser cannot open that photo format. Try a JPEG or PNG.'));
+      el.src = url;
+    });
+    return drawResized(img, img.naturalWidth, img.naturalHeight);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export async function openBuzzCreateModal(preselectedEntityId = null, onSuccess = null, initialDraft = null) {
   const existingModal = document.getElementById('ck-buzz-create-modal-root');
   if (existingModal) existingModal.remove();
@@ -377,7 +413,7 @@ export async function openBuzzCreateModal(preselectedEntityId = null, onSuccess 
   }
 
   // Wizard state
-  let currentStep = initialDraft ? 4 : 1;
+  let currentStep = initialDraft ? 5 : 1;
   let selectedType = initialDraft ? (initialDraft.template === 'initiative' ? 'promote_initiative' : initialDraft.template === 'awareness' ? 'awareness_card' : 'meme_issue') : 'meme_issue';
   let selectedEntity = null;
   let selectedStyle = initialDraft?.style || 'funny';
@@ -385,6 +421,14 @@ export async function openBuzzCreateModal(preselectedEntityId = null, onSuccess 
   let chosenCaption = initialDraft?.caption || '';
   let chosenCta = initialDraft?.cta_text || '';
   let renderedPngDataUrl = null;
+  // Photo of the situation (step 3): a resized JPEG data URL used as the card's
+  // background. Resizing through a canvas also drops the photo's metadata (GPS).
+  let photoDataUrl = null;
+  let cameraStream = null;
+  const stopCamera = () => {
+    if (cameraStream) cameraStream.getTracks().forEach((t) => t.stop());
+    cameraStream = null;
+  };
 
   // Preselect entity if provided
   if (preselectedEntityId) {
@@ -416,13 +460,14 @@ export async function openBuzzCreateModal(preselectedEntityId = null, onSuccess 
 
   document.body.appendChild(modalRoot);
 
-  const closeModal = () => modalRoot.remove();
+  const closeModal = () => { stopCamera(); modalRoot.remove(); };
   modalRoot.addEventListener('click', (e) => {
     if (e.target === modalRoot) closeModal();
   });
 
   // Main Render Function for Wizard Steps
   async function renderWizard() {
+    stopCamera(); // the live camera never outlives its step
     const { template, linked_type } = resolveTypeConfig();
 
     modalRoot.innerHTML = `
@@ -435,39 +480,21 @@ export async function openBuzzCreateModal(preselectedEntityId = null, onSuccess 
               ${initialDraft ? 'Edit Civic Buzz Post' : 'Create Civic Buzz Post'}
             </span>
           </div>
-          <button type="button" class="ck-buzz-close-btn" id="ck-wiz-close-btn" aria-label="Close modal">✕</button>
+          <button type="button" class="ck-buzz-close-btn" id="ck-wiz-close-btn" aria-label="Close modal">${icon('close', { size: 18 })}</button>
         </div>
 
         <!-- 5-Step Progress Tracker -->
         <div class="ck-wizard-step-tracker">
-          <div class="ck-wizard-step-node ${currentStep === 1 ? 'active' : currentStep > 1 ? 'completed' : ''}">
-            <div class="ck-wizard-step-badge">${currentStep > 1 ? BI.check(13, '#ffffff') : '1'}</div>
-            <span>Type</span>
+          ${STEP_LABELS.map((label, i) => {
+            const n = i + 1;
+            const last = n === STEP_LABELS.length;
+            return `
+          <div class="ck-wizard-step-node ${currentStep === n ? 'active' : currentStep > n ? 'completed' : ''}">
+            <div class="ck-wizard-step-badge">${currentStep > n ? BI.check(13, '#ffffff') : n}</div>
+            <span>${label}</span>
           </div>
-          <div class="ck-wizard-step-line ${currentStep > 1 ? 'completed' : ''}"></div>
-
-          <div class="ck-wizard-step-node ${currentStep === 2 ? 'active' : currentStep > 2 ? 'completed' : ''}">
-            <div class="ck-wizard-step-badge">${currentStep > 2 ? BI.check(13, '#ffffff') : '2'}</div>
-            <span>Issue</span>
-          </div>
-          <div class="ck-wizard-step-line ${currentStep > 2 ? 'completed' : ''}"></div>
-
-          <div class="ck-wizard-step-node ${currentStep === 3 ? 'active' : currentStep > 3 ? 'completed' : ''}">
-            <div class="ck-wizard-step-badge">${currentStep > 3 ? BI.check(13, '#ffffff') : '3'}</div>
-            <span>Style</span>
-          </div>
-          <div class="ck-wizard-step-line ${currentStep > 3 ? 'completed' : ''}"></div>
-
-          <div class="ck-wizard-step-node ${currentStep === 4 ? 'active' : currentStep > 4 ? 'completed' : ''}">
-            <div class="ck-wizard-step-badge">${currentStep > 4 ? BI.check(13, '#ffffff') : '4'}</div>
-            <span>Caption</span>
-          </div>
-          <div class="ck-wizard-step-line ${currentStep > 4 ? 'completed' : ''}"></div>
-
-          <div class="ck-wizard-step-node ${currentStep === 5 ? 'active' : ''}">
-            <div class="ck-wizard-step-badge">5</div>
-            <span>Preview</span>
-          </div>
+          ${last ? '' : `<div class="ck-wizard-step-line ${currentStep > n ? 'completed' : ''}"></div>`}`;
+          }).join('')}
         </div>
 
         <!-- Step Body Container -->
@@ -482,7 +509,7 @@ export async function openBuzzCreateModal(preselectedEntityId = null, onSuccess 
           </button>
 
           <div style="display:flex; gap:10px;">
-            ${currentStep === 5 ? `
+            ${currentStep === 6 ? `
               <button type="button" class="btn btn-secondary" id="ck-wiz-draft-btn" style="border-radius:999px; font-weight:700;">
                 Save as Draft
               </button>
@@ -704,13 +731,123 @@ export async function openBuzzCreateModal(preselectedEntityId = null, onSuccess 
     }
 
     // ─────────────────────────────────────────────────────────
-    // STEP 3: CHOOSE STYLE
+    // STEP 3: PHOTO OF THE SITUATION (camera or upload, optional)
     // ─────────────────────────────────────────────────────────
     if (currentStep === 3) {
+      const canUseCamera = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
       stepContent.innerHTML = `
         <div style="margin-bottom: 14px;">
           <h3 style="font-size: 1.05rem; font-weight: 800; color: #0f172a; margin: 0 0 4px;">
-            Step 3: Choose Conversation Style
+            Step 3: Add a Photo of the Situation
+          </h3>
+          <p style="font-size: 0.82rem; color: #64748b; margin: 0;">
+            Take a live photo or upload one. It becomes the background of your ${template === 'meme' ? 'meme' : 'card'}.
+          </p>
+        </div>
+
+        <div id="ck-photo-preview-wrap" style="display:${photoDataUrl ? 'block' : 'none'}; margin-bottom:12px;">
+          <img id="ck-photo-preview" src="${photoDataUrl || ''}" alt="Your photo of the situation"
+            style="width:100%; max-height:300px; object-fit:cover; border-radius:12px; border:1px solid #e2e8f0;" />
+        </div>
+
+        <div id="ck-camera-wrap" style="display:none; margin-bottom:12px;">
+          <video id="ck-camera-video" autoplay playsinline muted
+            style="width:100%; max-height:300px; border-radius:12px; background:#0f172a; object-fit:cover;"></video>
+          <div style="display:flex; gap:10px; justify-content:center; margin-top:10px;">
+            <button type="button" class="btn btn-primary" id="ck-camera-capture" style="border-radius:999px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+              ${icon('photo', { size: 16 })} Capture
+            </button>
+            <button type="button" class="btn btn-secondary" id="ck-camera-cancel" style="border-radius:999px; font-weight:700;">Cancel</button>
+          </div>
+        </div>
+
+        <div id="ck-photo-actions" style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary" id="ck-photo-camera" style="border-radius:999px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+            ${icon('photo', { size: 16 })} ${photoDataUrl ? 'Retake photo' : 'Take a photo'}
+          </button>
+          <button type="button" class="btn btn-secondary" id="ck-photo-upload" style="border-radius:999px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+            ${icon('upload', { size: 16 })} ${photoDataUrl ? 'Choose another' : 'Upload a photo'}
+          </button>
+          ${photoDataUrl ? `<button type="button" class="btn btn-ghost" id="ck-photo-remove" style="border-radius:999px; font-weight:700;">Remove</button>` : ''}
+        </div>
+        <input type="file" id="ck-photo-file" accept="image/jpeg,image/png,image/webp" style="display:none;" />
+        <input type="file" id="ck-photo-capture-file" accept="image/*" capture="environment" style="display:none;" />
+
+        <p style="font-size: 0.78rem; color: #64748b; margin: 12px 0 0;">
+          ${photoDataUrl ? 'Looks good? Continue to pick a style and caption.' : 'No photo? You can continue; the card then uses a plain civic background.'}
+          Avoid faces and number plates: the card is public.
+        </p>
+        <div id="ck-photo-error" class="ck-buzz-inline-alert" style="display:none; margin-top:10px;"></div>
+      `;
+
+      const showError = (msg) => {
+        const el = stepContent.querySelector('#ck-photo-error');
+        el.textContent = msg;
+        el.style.display = 'block';
+      };
+      const usePhoto = (dataUrl) => {
+        photoDataUrl = dataUrl;
+        renderWizard();
+      };
+      const fromFile = async (file) => {
+        if (!file) return;
+        try {
+          usePhoto(await photoToDataUrl(file));
+        } catch (err) {
+          showError(err.message || 'That photo could not be read. Try a JPEG or PNG.');
+        }
+      };
+
+      stepContent.querySelector('#ck-photo-file').addEventListener('change', (e) => fromFile(e.target.files?.[0]));
+      stepContent.querySelector('#ck-photo-capture-file').addEventListener('change', (e) => fromFile(e.target.files?.[0]));
+      stepContent.querySelector('#ck-photo-upload').addEventListener('click', () => stepContent.querySelector('#ck-photo-file').click());
+      stepContent.querySelector('#ck-photo-remove')?.addEventListener('click', () => usePhoto(null));
+
+      // Live camera in the page where the browser allows it (laptops and phones);
+      // otherwise the phone's own camera through a file input.
+      stepContent.querySelector('#ck-photo-camera').addEventListener('click', async () => {
+        if (!canUseCamera) {
+          stepContent.querySelector('#ck-photo-capture-file').click();
+          return;
+        }
+        try {
+          cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 } }, audio: false });
+        } catch {
+          // No camera, or permission refused: fall back to the device's own picker.
+          stepContent.querySelector('#ck-photo-capture-file').click();
+          return;
+        }
+        const video = stepContent.querySelector('#ck-camera-video');
+        video.srcObject = cameraStream;
+        stepContent.querySelector('#ck-camera-wrap').style.display = 'block';
+        stepContent.querySelector('#ck-photo-actions').style.display = 'none';
+        stepContent.querySelector('#ck-photo-preview-wrap').style.display = 'none';
+      });
+      stepContent.querySelector('#ck-camera-cancel').addEventListener('click', () => renderWizard());
+      stepContent.querySelector('#ck-camera-capture').addEventListener('click', () => {
+        const video = stepContent.querySelector('#ck-camera-video');
+        if (!video.videoWidth) {
+          showError('The camera is still starting. Try again in a moment.');
+          return;
+        }
+        usePhoto(drawResized(video, video.videoWidth, video.videoHeight));
+      });
+
+      modalRoot.querySelector('#ck-wiz-next-btn')?.addEventListener('click', () => {
+        currentStep = 4;
+        renderWizard();
+      });
+      return;
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // STEP 4: CHOOSE STYLE
+    // ─────────────────────────────────────────────────────────
+    if (currentStep === 4) {
+      stepContent.innerHTML = `
+        <div style="margin-bottom: 14px;">
+          <h3 style="font-size: 1.05rem; font-weight: 800; color: #0f172a; margin: 0 0 4px;">
+            Step 4: Choose Conversation Style
           </h3>
           <p style="font-size: 0.82rem; color: #64748b; margin: 0;">
             How should the AI tune the tone and message for this civic post?
@@ -765,20 +902,20 @@ export async function openBuzzCreateModal(preselectedEntityId = null, onSuccess 
       });
 
       modalRoot.querySelector('#ck-wiz-next-btn')?.addEventListener('click', () => {
-        currentStep = 4;
+        currentStep = 5;
         renderWizard();
       });
       return;
     }
 
     // ─────────────────────────────────────────────────────────
-    // STEP 4: CALL POST /buzz/captions -> 3 OPTIONS & FREE EDIT
+    // STEP 5: CALL POST /buzz/captions -> 3 OPTIONS & FREE EDIT
     // ─────────────────────────────────────────────────────────
-    if (currentStep === 4) {
+    if (currentStep === 5) {
       stepContent.innerHTML = `
         <div style="margin-bottom: 14px;">
           <h3 style="font-size: 1.05rem; font-weight: 800; color: #0f172a; margin: 0 0 4px;">
-            Step 4: AI Captions & Text
+            Step 5: AI Captions & Text
           </h3>
           <p style="font-size: 0.82rem; color: #64748b; margin: 0;">
             Pick one of Gemini AI's generated captions or edit freely.
@@ -921,23 +1058,23 @@ export async function openBuzzCreateModal(preselectedEntityId = null, onSuccess 
           toastWarning('Please enter or select a caption.');
           return;
         }
-        currentStep = 5;
+        currentStep = 6;
         renderWizard();
       });
       return;
     }
 
     // ─────────────────────────────────────────────────────────
-    // STEP 5: PREVIEW ACTUAL CARD AS PNG -> PUBLISH OR DRAFT
+    // STEP 6: PREVIEW ACTUAL CARD AS AN IMAGE -> PUBLISH OR DRAFT
     // ─────────────────────────────────────────────────────────
-    if (currentStep === 5) {
+    if (currentStep === 6) {
       stepContent.innerHTML = `
         <div style="margin-bottom: 12px;">
           <h3 style="font-size: 1.05rem; font-weight: 800; color: #0f172a; margin: 0 0 4px;">
-            Step 5: Preview & Publish
+            Step 6: Preview & Publish
           </h3>
           <p style="font-size: 0.82rem; color: #64748b; margin: 0;">
-            The card has been rendered to PNG using the ${template.toUpperCase()} template.
+            The card has been rendered using the ${template.toUpperCase()} template${photoDataUrl ? ' with your photo' : ''}.
           </p>
         </div>
 
@@ -949,6 +1086,7 @@ export async function openBuzzCreateModal(preselectedEntityId = null, onSuccess 
             caption: chosenCaption,
             cta_text: chosenCta,
             issue: selectedEntity,
+            imageUrl: photoDataUrl,
           })}
         </div>
 
@@ -975,7 +1113,7 @@ export async function openBuzzCreateModal(preselectedEntityId = null, onSuccess 
 
       // Trigger PNG Rendering
       try {
-        renderedPngDataUrl = await renderTemplateToPng(mountEl);
+        renderedPngDataUrl = await renderTemplateToImage(mountEl);
         previewImg.src = renderedPngDataUrl;
         previewLoading.style.display = 'none';
         previewBox.style.display = 'flex';

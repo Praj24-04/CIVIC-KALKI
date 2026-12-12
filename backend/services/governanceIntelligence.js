@@ -120,9 +120,11 @@ function detectExceptions(entities, config) {
       const age = daysSince(enteredDate);
       if (age > staleDays) {
         exceptions.push({
+          entity_id: id, entity_name: name, entity_stage: stage,
           observation: LABELS.OBSERVATION_STALE,
           evidence: `Entity #${id} (${name}): verification_status=Pending, aged ${age} days (threshold: ${staleDays} days). Stage entered: ${enteredDate ? new Date(enteredDate).toISOString().slice(0,10) : 'unknown'}`,
           trigger_rule: 'VERIFICATION_STALE_7_DAYS',
+          age_days: age,
           possible_cause: 'Verifier may not have been assigned, or the verification task may have been overlooked in the queue',
           recommendation: 'Assign a verifier immediately; complete verification or mark as Failed within 48 hours to maintain audit integrity',
           requires_human_review: true,
@@ -134,6 +136,7 @@ function detectExceptions(entities, config) {
     // Rule 2: VERIFICATION_FAILED
     if (verStatus === 'Failed') {
       exceptions.push({
+        entity_id: id, entity_name: name, entity_stage: stage,
         observation: LABELS.OBSERVATION_FAILED,
         evidence: `Entity #${id} (${name}): verification_status=Failed, workflow stage=${stage}`,
         trigger_rule: 'VERIFICATION_FAILED',
@@ -151,9 +154,11 @@ function detectExceptions(entities, config) {
         const enteredDate = firstAuditDate(entity);
         const age = daysSince(enteredDate);
         exceptions.push({
+          entity_id: id, entity_name: name, entity_stage: stage,
           observation: LABELS.OBSERVATION_NOACT,
           evidence: `Entity #${id} (${name}): status=recorded, zero status_transition entries in AuditLog, aged ${age} days`,
           trigger_rule: 'WORKFLOW_STALE_NO_ACTIVITY',
+          age_days: age,
           possible_cause: 'Transaction may not have been assigned to a verifier, or the workflow was not triggered after recording',
           recommendation: 'Verify that a coordinator has been assigned and that the workflow transition to verified has been initiated',
           requires_human_review: true,
@@ -168,6 +173,7 @@ function detectExceptions(entities, config) {
         ?.not_in_stages ?? ['recorded','verified'];
       if (!notInStages.includes(stage)) {
         exceptions.push({
+          entity_id: id, entity_name: name, entity_stage: stage,
           observation: LABELS.OBSERVATION_RECON,
           evidence: `Entity #${id} (${name}): reconciliation_status=Unresolved, workflow stage=${stage} (expected Reconciled at this stage)`,
           trigger_rule: 'RECONCILIATION_UNRESOLVED',
@@ -186,6 +192,7 @@ function detectExceptions(entities, config) {
         const actual = params[fieldKey];
         if (actual !== undefined && actual !== null && actual !== '' && !allowedValues.includes(actual)) {
           exceptions.push({
+            entity_id: id, entity_name: name, entity_stage: stage,
             observation: LABELS.OBSERVATION_MISMATCH,
             evidence: `Entity #${id} (${name}): workflow_stage=${stage}, ${fieldKey}=${actual} (expected one of: ${allowedValues.join(', ')})`,
             trigger_rule: 'STATE_PARAMETER_MISMATCH',
@@ -210,6 +217,7 @@ function detectExceptions(entities, config) {
     });
     for (const log of humanTransitionsNoActor) {
       exceptions.push({
+        entity_id: id, entity_name: name, entity_stage: stage,
         observation: LABELS.OBSERVATION_ACTOR,
         evidence: `Entity #${id} (${name}): AuditLog (audit_id=${log.audit_id}), action=status_transition, ${log.old_status}->${log.new_status}, actor_user_id=null, user="${log.user || 'none'}"`,
         trigger_rule: 'HUMAN_TRANSITION_NO_ACTOR',
@@ -262,6 +270,7 @@ function computeProcessHealth(entities, exceptions, config) {
 
   const exceptionEntityIds = new Set();
   for (const ex of exceptions) {
+    if (ex.entity_id) { exceptionEntityIds.add(Number(ex.entity_id)); continue; }
     const m = ex.evidence.match(/Entity #(\d+)/);
     if (m) exceptionEntityIds.add(Number(m[1]));
   }

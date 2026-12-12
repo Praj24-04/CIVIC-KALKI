@@ -25,6 +25,10 @@ const engine = require('./agentFormFiller');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NOT_FOLLOW_UPS = new Set(['deleted', 'draft']);
+// Past approval the request is decided; what follows (work, fix, the citizen's
+// own confirm or reopen) happens on the request page, not by escalation.
+const { isAfterApproval } = require('./publicStages');
+const isDecided = (entity) => String(entity.status || '').toLowerCase() === 'rejected' || isAfterApproval(entity);
 
 const ESCALATE = /\b(escalat\w*|higher (authority|official|officer|up|level)|senior (official|officer)|take it (up|higher)|report (it )?to (the )?(director|commissioner|senior))\b/;
 const CHASE = /\b(no (one|body) (came|has come|did anything|responded)|nothing (has )?happened|still not (fixed|done|resolved|repaired)|not (been )?(fixed|resolved) yet|no action|no response|follow ?up)\b/;
@@ -109,7 +113,7 @@ async function check(user, entityId) {
     return { ok: false, why: `I could not find **${ref}** among your requests. Say "my requests" to see them.` };
   }
   const status = String(entity.status || '').toLowerCase();
-  if (['approved', 'rejected'].includes(status)) {
+  if (isDecided(entity)) {
     return { ok: false, why: `**${ref}** ${entity.name} is already decided (${engine.plainStatus(status)}), so it cannot be escalated.` };
   }
   const moves = await followUpMoves(entity, user);
@@ -135,8 +139,8 @@ async function candidates(user) {
     where: { owner_user_id: user.user_id, status: { notIn: ['deleted', 'draft', 'approved', 'rejected'] } },
     orderBy: { entity_id: 'desc' },
     take: 20,
-    select: { entity_id: true },
-  });
+    select: { entity_id: true, entity_type_id: true, status: true },
+  }).then((rows) => rows.filter((r) => !isDecided(r)));
   const out = [];
   for (const e of mine) {
     const c = await check(user, e.entity_id);

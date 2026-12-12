@@ -46,6 +46,15 @@ let state = {
 export async function renderMemeStudio({ issueId }) {
   if (!requireAuth(navigate)) return;
 
+  // The studio is for citizens only (the server lets only citizens create and
+  // submit memes; staff moderate). Nobody else is offered it, and anyone else
+  // who opens the address goes to their own home page.
+  const viewer = getUser();
+  if (!viewer || viewer.role !== 'citizen') {
+    navigate('/dashboard');
+    return;
+  }
+
   const app = document.getElementById('app');
   app.innerHTML = renderLayout(`
     <div class="page-header mb-4">

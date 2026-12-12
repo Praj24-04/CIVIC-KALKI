@@ -3,7 +3,8 @@
  * Enforces location privacy rules across all API responses and AI prompts.
  *
  * Evaluation Order:
- * 1. EntityType.location_visibility === "public_when_approved" AND entity.status === "approved"
+ * 1. EntityType.location_visibility === "public_when_approved" AND entity.status is "approved"
+ *    or a step after it in the module's workflow (services/publicStages.js)
  *    -> Visible to EVERYONE (including anonymous). Computed at read time from current status.
  * 2. Otherwise (not final approved, deleted, or restricted type such as Grievance) -> Visible ONLY to:
  *    - Owner (entity.owner_user_id === requester.user_id)
@@ -15,6 +16,7 @@
  */
 
 const { ROLES } = require('../constants/roles');
+const { isAfterApproval } = require('./publicStages');
 
 /**
  * Checks if an area string represents the unassigned coordinator queue.
@@ -33,10 +35,13 @@ function canViewLocation(entity, entityType, requester) {
 
   const rawStatus = entity.status || '';
   const normalizedStatus = String(rawStatus).trim().toLowerCase();
-  // Status check: MUST be final 'approved' (NOT 'coordinator_approved')
-  const isFinalApproved = normalizedStatus === 'approved';
-
   const typeConfig = entityType || entity.entityType;
+  // Status check: final approval, or a step after it in this module's workflow
+  // (NOT 'coordinator_approved'). services/publicStages.js
+  const isFinalApproved = isAfterApproval({
+    status: normalizedStatus,
+    entity_type_id: entity.entity_type_id ?? typeConfig?.entity_type_id,
+  });
   const rawVis = typeConfig?.location_visibility;
   const visibility = rawVis ? String(rawVis).trim().toLowerCase() : 'hidden';
 

@@ -24,6 +24,7 @@ import { shrinkPhoto, SERVER_LIMIT_BYTES } from '../utils/photo.js';
 import { renderSummaryEditor, collectEdits } from '../components/summaryEditor.js';
 import { getStoredLocation, requestLocation, storeLocation, isLocationDismissed, dismissLocation, formatLocationForAgent } from '../utils/locationService.js';
 import { navigate } from '../router.js';
+import { icon, chipIcon } from '../components/icons.js';
 
 // ── State (per-page-load, not persistent) ────────────────────────────────────
 let sessionId = null;
@@ -62,7 +63,7 @@ function renderUserBubble(text, attachment = null) {
         <div class="agent-user-attachment">
           <img src="${escapeHtml(attachment.previewUrl)}" alt="${escapeHtml(attachment.name)}" class="agent-attachment-thumb" />
           <div class="agent-attachment-meta">
-            <span class="agent-attachment-name">📷 ${escapeHtml(attachment.name)}</span>
+            <span class="agent-attachment-name">${icon('photo', { size: 13 })} ${escapeHtml(attachment.name)}</span>
             <span class="agent-attachment-size">${escapeHtml(attachment.sizeStr)}</span>
           </div>
         </div>
@@ -70,7 +71,7 @@ function renderUserBubble(text, attachment = null) {
     } else {
       attachmentHtml = `
         <div class="agent-user-attachment agent-attachment-doc">
-          <span class="agent-attachment-icon">📄</span>
+          <span class="agent-attachment-icon">${icon('file', { size: 20 })}</span>
           <div class="agent-attachment-meta">
             <span class="agent-attachment-name">${escapeHtml(attachment.name)}</span>
             <span class="agent-attachment-size">${escapeHtml(attachment.sizeStr)}</span>
@@ -113,7 +114,7 @@ function renderQuickReplies(options) {
   if (!Array.isArray(options) || !options.length) return '';
   return `
     <div class="assist-chips" role="group" aria-label="Suggested answers">
-      ${options.map((o) => `<button type="button" class="assist-chip" data-reply="${escapeHtml(o.value)}">${escapeHtml(o.label)}</button>`).join('')}
+      ${options.map((o) => `<button type="button" class="assist-chip" data-reply="${escapeHtml(o.value)}">${chipIcon(o.value, { size: 14 })}${escapeHtml(o.label)}</button>`).join('')}
     </div>`;
 }
 
@@ -309,7 +310,7 @@ function updateAttachmentPreview() {
   bar.style.display = 'flex';
   bar.innerHTML = `
     <div class="agent-preview-chip">
-      ${isImage ? `<img src="${previewUrl}" class="agent-preview-thumb" alt="Preview" />` : '<span class="agent-preview-icon">📄</span>'}
+      ${isImage ? `<img src="${previewUrl}" class="agent-preview-thumb" alt="Preview" />` : `<span class="agent-preview-icon">${icon('file', { size: 18 })}</span>`}
       <div class="agent-preview-info">
         <span class="agent-preview-filename">${escapeHtml(pendingFile.name)}</span>
         <span class="agent-preview-filesize">${formatFileSize(pendingFile.size)}</span>
@@ -665,7 +666,7 @@ export async function renderAgentChat(params = {}, searchParams = null) {
             <span id="agent-loc-text"></span>
           </div>
           <button type="button" id="agent-loc-btn" class="btn btn-ghost btn-sm" title="Share your location for better help" style="font-size:0.72rem; padding:4px 10px; display:none;">
-            📍 Share location
+            ${icon('location', { size: 13 })} Share location
           </button>
           <a href="/dashboard" class="btn btn-ghost btn-sm">← Dashboard</a>
         </div>
@@ -764,12 +765,12 @@ export async function renderAgentChat(params = {}, searchParams = null) {
   }
 
   _locBtn?.addEventListener('click', async () => {
-    if (_locBtn) { _locBtn.textContent = '⏳ Detecting…'; _locBtn.disabled = true; }
+    if (_locBtn) { _locBtn.innerHTML = `${icon('loading', { size: 13, spin: true })} Detecting…`; _locBtn.disabled = true; }
     try {
       const loc = await requestLocation();
       _showLocStatus(loc);
     } catch {
-      if (_locBtn) { _locBtn.textContent = '📍 Share location'; _locBtn.disabled = false; }
+      if (_locBtn) { _locBtn.innerHTML = `${icon('location', { size: 13 })} Share location`; _locBtn.disabled = false; }
     }
   });
 

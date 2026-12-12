@@ -1,4 +1,4 @@
-import { requireAuth } from '../auth.js';
+import { requireAuth, getUser } from '../auth.js';
 import { renderLayout, attachLayoutEvents } from '../components/layout.js';
 import { entities as apiEntities, forms as apiForms, values as apiValues } from '../api.js';
 import { toastError, toastSuccess } from '../components/toast.js';
@@ -52,14 +52,20 @@ export async function renderEntityNew(params = {}, searchParams = null) {
   try {
     const typesRes = await apiEntities.listTypes().catch(() => ({ data: [] }));
     entityTypes = typesRes.data || [];
+    // Citizens choose only among the modules they can actually file (the server's
+    // can_start: a draft step for their role; not Civic Campaign or Donation
+    // Transaction). Staff keep the full list to preview a module's form.
+    if (getUser()?.role === 'citizen') entityTypes = entityTypes.filter((t) => t.can_start);
   } catch (err) {
     entityTypes = [];
   }
 
   const urlParams = searchParams || new URLSearchParams(window.location.search);
-  if (urlParams.has('entity_type_id')) {
-    currentEntityTypeId = Number(urlParams.get('entity_type_id'));
+  const requestedTypeId = urlParams.has('entity_type_id') ? Number(urlParams.get('entity_type_id')) : null;
+  if (requestedTypeId && entityTypes.some((t) => Number(t.entity_type_id) === requestedTypeId)) {
+    currentEntityTypeId = requestedTypeId;
   } else if (entityTypes.length > 0) {
+    // No module asked for, or one this person cannot file: the first they can.
     currentEntityTypeId = entityTypes[0].entity_type_id;
   }
 

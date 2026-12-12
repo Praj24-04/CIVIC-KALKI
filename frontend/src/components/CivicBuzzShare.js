@@ -7,9 +7,10 @@
  * - Log a share event via POST /buzz/:id/event whenever a share is initiated
  */
 
-import { buzz } from '../api.js';
+import { buzz, mediaUrl } from '../api.js';
 import { toastSuccess, toastError, toastWarning } from './toast.js';
 import { BI } from './CivicBuzzIcons.js';
+import { icon } from './icons.js';
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, (c) =>
@@ -42,7 +43,7 @@ export function openBuzzShareModal(post) {
           <span style="display:inline-flex; align-items:center; color:#ff5a36;">${BI.share(20, '#ff5a36')}</span>
           <span style="font-weight:800; font-size:1rem; color:#0f172a;">Share Civic Buzz</span>
         </div>
-        <button type="button" class="ck-buzz-close-btn" id="ck-share-close-btn" aria-label="Close">✕</button>
+        <button type="button" class="ck-buzz-close-btn" id="ck-share-close-btn" aria-label="Close">${icon('close', { size: 18 })}</button>
       </div>
 
       <div style="font-size:0.8rem; color:#64748b; margin-top:-4px;">
@@ -90,7 +91,7 @@ export function openBuzzShareModal(post) {
   modalRoot.querySelector('#ck-share-download-btn')?.addEventListener('click', async () => {
     try {
       buzz.logEvent(post.id, 'share').catch(() => {});
-      const imgUrl = post.image_url;
+      const imgUrl = mediaUrl(post.image_url);
       if (!imgUrl) {
         toastWarning('Post does not have an attached rendered image.');
         return;
@@ -111,7 +112,7 @@ export function openBuzzShareModal(post) {
     } catch {
       // Fallback direct link download
       const a = document.createElement('a');
-      a.href = post.image_url;
+      a.href = mediaUrl(post.image_url);
       a.target = '_blank';
       a.download = `civic-buzz-post-${post.id}.png`;
       document.body.appendChild(a);

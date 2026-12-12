@@ -64,7 +64,80 @@ Date: 11 Nov 2026. Deadline: **Sat 14 Nov 2026**. Evidence for every item is in 
 | — | Civic assistant on LangGraph, slice G4 (several jobs) | **Done** 30 Nov, by request (`AGENT_ENGINE=graph`). "What is the status of PR-00012 and there is a pothole outside my building" → the status answer and the report's first question in one reply; "escalate PR-00027 and what about PR-00031?" → "Shall I escalate…?", then after yes (or no) the status too. Rules only (`services/agentJobs.js`); a message with one job is handled exactly as before. Next: G5, the real-model run |
 | — | Civic assistant on LangGraph, slice G5 (test run) | **Script done** 30 Nov: `npm run assistant:eval` runs ten scripted citizen conversations (everyday words, Hinglish, own words for a choice, a neighbourhood not on the list, topic only, and five multi-job or typo cases) through the graph with Gemini (if `.env` has a key), and prints and saves a results table (`backend/eval-results/`, not committed). Reports stop at the summary card and escalations are answered "no": checked that a run adds no records, history or audit rows. Rules-only baseline here: 10 of 10, median reply 13 ms. **The Gemini run is still to be done on the team's laptop** |
 | — | G5 first Gemini run, and fixes from it | **Done** 30 Nov, team laptop: 10 of 10 passed with Gemini + OpenStreetMap, but Gemini was mostly unavailable (`gemini-3.5-flash-lite` busy; the fallback model answered 429 "exceeded your current quota" from conversation 4), so most replies came from the rules; Gemini's effect is not measured yet. Bugs it found, fixed: (1) Hinglish "paani nahi aa **raha**" filed under the town Raha: with a long place list, names shorter than 6 letters are taken only from an answer to "which area?"; (2) "karvenagar" again became the Karvenagar Flyover (OpenStreetMap writes "Karve Nagar"): when Nominatim finds only a road or building, Photon is asked for the area and its answer is used if it matches the spelling; a title names the area a road sits in, not the road; (3) long rule titles lose a trailing duration ("…in our lane for a week and it stinks" → "…in our lane"); short ones keep it. Test script: an "AI failures" column and `--pause=N` between conversations. **Rerun with Gemini after its quota resets** |
+| — | First login after `npm run dev` failed | **Done** 11 Dec, by request. Cause: `npm run dev` started Vite and printed the URL at once, while the backend could take seconds to load; a login in that gap reached no backend, the Vite proxy answered an empty 500 and the page said "Invalid server response". `scripts/dev.js` now starts the frontend only after the backend answers `/health`. A response without JSON now says "Cannot reach the CIVIC-KALKI server" instead (`frontend/src/api.js`). Backend tests pass |
+| — | Resolution steps after approval (R-FIX) | **Done** 11 Dec, by request: Grievance goes on after approval (start work → fixed with a note → citizen confirms or reopens). See "Resolution steps" |
+| — | Proof of fix photo (R-FIX 2) | **Done** 11 Dec, by request: "Mark as Fixed" requires a photo; the citizen sees note and photo before confirming. Generic "step fields". See "Proof of fix" |
+| — | Assistant icons | **Done** 11 Dec, by request: emojis in the civic assistant (home card chips, floating bar, Assistant page, the server's "Use where I am" / "Add a photo" chips) and the language menu replaced with Lucide SVG icons (ISC licence, `lucide` npm package, only the icons used are bundled) through `frontend/src/components/icons.js`. The server now sends chip labels without emoji; the page adds the icon by chip value. Then the rest of the app: Create Civic Meme, Governance Intelligence badges, case panel verdict and checklist marks, Module Builder icon picker (now icon keys drawn by `capabilityIcon`; emoji stored in older data still map to the same icons), close buttons, Civic Buzz upvoted/following, pinned areas, home workflow steps. Checked in the browser for every role: no emoji on screen. Left on purpose: code comments and the emoji-to-icon table in `utils/terminology.js` (reads older data) |
+| — | Staff do not file records | **Done** 11 Dec, by request: "Start Civic Action" / "Start New Initiative" on All records, and each module's start button on Modules, show for citizens only. Every module's workflow lets only the citizen send a draft (draft → submitted), so for staff these made drafts that could never be sent. Checked in the browser for all five roles. Then, also by request: `GET /entities/entity-types` returns `can_start` per module for the caller (a form, and a workflow step out of draft for their role; never Civic Campaign, which is filed through Civic Buzz). The Modules page shows a start button only where it is true, and a citizen's form-page dropdown lists only those modules, so Donation Transaction and Civic Campaign are no longer offered; an old link to one opens the first module they can file. New `tests/canStart.test.js` |
+| — | Civic Buzz: photo of the situation | **Done** 11 Dec, by request: the Civic Buzz creator has a Photo step (Type, Issue, **Photo**, Style, Caption, Preview): take a live photo (in-page camera where the browser allows it, else the phone camera) or upload one (JPEG, PNG, WebP); it is resized to 1600 px in the browser, which also drops metadata such as GPS, and becomes the card background behind the chosen caption. Optional: without one the card keeps the plain background. Cards now render as JPEG (a photo card as PNG was several MB); `/buzz/upload-image` alone accepts up to 8 MB of JSON (everything else keeps 1 MB) and only PNG / JPEG / WebP whose bytes match the type (no SVG). Checked in the browser with a fake camera and an upload; tests in `tests/buzz.test.js` |
+| — | Civic Buzz: card images not showing | **Done** 11 Dec, reported by the user: published cards showed alt text instead of the image. Cause: the server stores `/uploads/…`, which in the browser only the `/api` prefix reaches (the bare path returned the app page). `mediaUrl()` in `frontend/src/api.js` now resolves it in the feed, detail window, carousel, post page and share/download. Also: an uploaded card is shown whole in a square frame without the caption drawn over it a second time; and the "image failed" fallback put an SVG with double quotes inside a double-quoted attribute, which leaked text such as "CIVIC KALKI" /&gt;" onto the page (now escaped, and tried once) |
+| — | Governance Intelligence page simplified | **Done** 11 Dec, by request. Same `ws-` building blocks as the staff home pages, titled "Donation checks": a focus box ("N donations need attention", most serious first), four numbers instead of six, one row per donation with its problems in plain words and what to do, the five checkpoints with waiting days, and the stakeholder notes and exact evidence folded under "More detail" for auditors. The AI summary shows only when AI ran, labelled. Each exception from the server now also carries `entity_id`, `entity_name`, `entity_stage` and, for the waiting checks, `age_days`, so the page links to the record instead of parsing the evidence text. The data is still the 18 simulated donations from `seed.js` (no way to file a real donation yet) |
 | 3 | Remaining Should/Could items (F2, B3, B4, M1, G2, B5, B6, F1), V2 3D columns | On hold until the review findings are decided |
+
+## Resolution steps (R-FIX, agreed 11 Dec)
+
+Problem: a Grievance ends at "approved". Nobody records that the work was done, and the citizen cannot say whether it was fixed.
+
+Plan, as WorkflowMaster rows for Grievance (no new tables, pages or controllers):
+
+| From | To | Who | Note |
+|---|---|---|---|
+| approved | in_progress | coordinator_area, coordinator_general | |
+| in_progress | resolved | coordinator_area, coordinator_general | required: what was done |
+| resolved | closed | citizen (owner) | |
+| resolved | reopened | citizen (owner) | required: what is still wrong |
+| reopened | in_progress, resolved | coordinator_area, coordinator_general | resolved needs a note |
+
+Engine changes, justified: "approved" was hard-coded as terminal, so the rows above could never run; now the configured rows decide. A note is required for `rejected`, `resolved` and `reopened`, enforced server-side. Records at a step after approval stay public (public list, map, location, meme eligibility) and locked, and escalation is not offered for them. "After approval" is worked out per module from its own WorkflowMaster rows (`services/publicStages.js`, reloaded before each request), not from status names: Donation Transaction also ends at `closed` but is never approved, so it stays private. A name list would have published it; an existing test caught that. `npm run assistant:upgrade` adds the rows to an existing database.
+
+**Done 11 Dec.** Checked in the browser end to end on record #22 (coordinator verifies, director approves, coordinator starts work and marks it fixed with a note, citizen confirms). New `tests/resolution.test.js`; all backend tests pass. The bell's text still uses raw status names ("in_progress" → "resolved"), and the citizen reads the fix note in the Activity log tab.
+
+Not in this slice: proof photo on "resolved", auto-close when the citizen does not answer, resolution steps for other modules and the Module Builder.
+
+## Proof of fix (R-FIX 2, agreed 11 Dec)
+
+Problem: "Mark as Fixed" needs only a note, so there is no proof, and the citizen sees the note only in the activity log.
+
+Plan, no new tables, pages or controllers:
+- **Step fields**, a generic engine capability: a form field with `options.step = { status, required, accept }` is filled in by whoever takes the workflow move into `status`, not when the record is filed. It is left out of the filing form, the assistant and the case-panel checklist.
+- Grievance gets one, `proof_of_fix_photo` ("Proof of Fix (Photo)") in Evidence → Attachments: required for `resolved`, JPEG/PNG/WebP only. `npm run assistant:upgrade` adds it to an existing database.
+- `POST /entities/:id/transition` also accepts multipart (`photos`). The files, their FileRepository rows, the field value and the transition commit in one transaction; refused without a required photo or with another file type. Upload settings move from `routes/file.js` to `services/uploadStorage.js` so both use the same folder, size and type limits.
+- `GET /entities/:id/workflow` gives, per allowed move, the step fields it needs, and, to the owner and staff only, the latest step's note and photos. The record page asks for the photo in "Mark as Fixed" and shows note and photos to the citizen above "Yes, It Is Fixed" / "Not Fixed: Reopen". Photos stay owner-and-staff only, like other attachments.
+
+**Done 11 Dec.** Checked in the browser on a new Kothrud grievance: "Mark as Fixed" is refused without a photo, the photo previews before sending, and the citizen sees the note and photo above "Yes, It Is Fixed" / "Not Fixed: Reopen". `tests/resolution.test.js` now covers missing and wrong-type photos (nothing kept on disk), the saved files and audit row, who sees the photos, and that the proof field is not part of filing. A non-allowed file type on any upload is now a 400 with its message instead of a 500.
+
+## Civic Buzz: admin-only review (agreed 11 Dec)
+
+Decision (user, 11 Dec): posts and memes go public directly (they pass the safety checks when made); only the admin reviews them afterwards and takes down what should not stay, or restores it.
+
+Plan, no new tables, pages or controllers:
+- `POST /buzz/:id/moderate` (admin only): `take_down` (published → hidden, note required, kept as the admin's BuzzReport) or `restore` (hidden → published; the post's reports are cleared as reviewed). `GET /buzz?review=1` (admin only): hidden and reported posts with report count and reasons. Hidden posts are readable by their author and the admin only (before: also coordinators and director). The 3-report auto-hide stays as a safety net; the admin sees those posts under Review.
+- Meme Studio moderation (`/meme/campaigns` list, publish / reject / hold, photos and impact of unpublished memes) becomes admin only; coordinators lose it. `npm run assistant:upgrade` removes the coordinator moderation rows of Civic Campaign; seeding creates admin rows only.
+- Civic Buzz page: "Review" chip and Take down / Restore on cards, admin only. Admin home links to it; the coordinators' broken "Civic Buzz review" link is removed.
+- Residents: "Create Civic Meme" on a record opens the working Civic Buzz creator linked to that record; the homepage "Open Civic Buzz Studio" link goes to Civic Buzz. The Meme Studio (submissions shown nowhere) is no longer linked.
+
+**Done 11 Dec.** Checked in the browser: the admin takes a post down (refused without a note), finds it under Review with the note, and restores it; coordinators and residents see no review controls, and `?filter=review` gives them the normal feed; the resident's "Create Civic Meme" opens the creator with the record preselected. Also fixed: the Civic Buzz page attached another click handler each time the list reloaded, so after switching tabs one Upvote click was sent several times. New tests in `tests/buzz.test.js` ("Admin-only review").
+
+## Admin adds users with a role (agreed 11 Dec)
+
+Problem: the admin can change an existing user's role but cannot create an account; staff accounts had to sign up as citizens first.
+
+Plan, no new tables or pages: `POST /admin/users` (admin only) creates an account with name, email, role and, for an area coordinator, a ward. The role and area rules are the ones "Change Role / Area" already applies, moved into `services/accounts.js` and used by both; sign-up uses the same email and password rules. The server generates a strong temporary password, returns it once, and stores only its hash; the admin passes it on and the person changes it on their Profile page. Users and roles page: "Add user" button, form with the same role and area fields, then the temporary password shown once with a copy button.
+
+**Done 11 Dec.** Checked in the browser: the admin adds an Area Coordinator for Kothrud (refused without a ward), gets a 14-character temporary password once, sees them in the list, a second account with the same email is refused, and the new person signs in and lands on "My desk" for Kothrud. New `tests/adminUsers.test.js`. Also: the per-request reload of `services/publicStages.js` no longer turns a database outage into a 500 on every route; it keeps the last answer (never loaded: "approved" alone is public).
+
+## Email notifications (agreed 11 Dec)
+
+Decision: email first, not SMS. Every account has an email (the login); SMS needs a paid gateway, phone numbers the accounts do not have, and DLT registration of sender and templates in India.
+
+Plan, no new tables (the schema already has NotificationRule and EmailTemplate, unused until now):
+- Recipients are the bell's: the "who is told" rule moves out of `services/notificationFeed.js` into one function used by the bell and by email (NotificationRule roles when the step has rows, else the record's owner and the roles that act next, area-scoped; never the actor).
+- Content: a built-in plain-language message per step (with the note and a link), or the step's EmailTemplate (`{{placeholders}}`) when a NotificationRule names one.
+- `services/mailer.js` (nodemailer): SMTP when `SMTP_HOST` is set in `backend/.env`; otherwise each email is written to `backend/outbox/` (git-ignored), so nothing leaves the machine; in tests, kept in memory.
+- Sent after the step commits; a mail failure is logged and never blocks or rolls back the step.
+- Not in this slice: SMS, per-user opt-out, emails for records the rule engine creates.
+
+**Done 11 Dec.** Checked in the app with no SMTP configured: the coordinator's check wrote emails for the resident and every director and admin; the director's approval for the resident and the Kothrud coordinator only; no actor emailed themselves; each `.eml` opens as a plain-text and HTML message with a link to the record. New `tests/emailNotify.test.js` (recipients, the "marked as fixed" message, an EmailTemplate replacing the built-in message, an unreachable SMTP server not blocking the step). README: "Email notifications".
 
 ## Tier 1 — correctness and a demo that cannot fail
 
@@ -198,6 +271,8 @@ Tier 1 and Tier 2 are roughly three working days in small slices. If time runs s
 3. **Demo database.** Recommended: local Postgres as the primary on demo day, Supabase kept as the backup, both seeded from the same scripts.
 
 ## Known limitations
+
+- **Civic memes (found 11 Dec, not fixed):** (1) No moderation screen: the API has `GET /meme/campaigns` and `POST /meme/campaigns/:id/transition` for coordinators, but no page uses them, and the coordinator home page's "Civic Buzz review" link (`/buzz?tab=review`) opens the public feed. Submitted memes cannot be published from the app. (2) Meme categories (`services/memeConfig.js`: potholes, garbage…) never match Grievance categories (Infrastructure, Sanitation…), so `/meme/my-issues` and `/meme/eligibility` reject every real record and "Create Civic Meme" on a record opens an unlinked studio. Since 11 Dec the studio is offered to citizens only: the record-page button (citizens, public records) and the homepage link (citizens and signed-out visitors, like Civic Buzz "Create Post") are hidden from staff, and staff who open `/meme/studio` go to their home page.
 
 From `docs/READINESS_REVIEW.md` (bug numbers are the review's). These are known and deliberately not fixed before the demo.
 

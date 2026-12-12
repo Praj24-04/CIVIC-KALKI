@@ -588,6 +588,29 @@ describe('Civic Buzz Feature Suite', () => {
       expect(res.body.image_url).toMatch(/^\/uploads\/buzz-card-/);
     });
 
+    it('accepts a large photo card (JPEG), but only real PNG / JPEG / WebP data', async () => {
+      // A rendered card with a photo: ~3 MB of JPEG, above the 1 MB limit of other routes.
+      const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(3 * 1024 * 1024, 7)]);
+      const big = await request(app).post('/buzz/upload-image').set(citizen1.headers)
+        .send({ image_data: `data:image/jpeg;base64,${jpeg.toString('base64')}` });
+      expect(big.status).toBe(200);
+      expect(big.body.image_url).toMatch(/^\/uploads\/buzz-card-.+\.jpg$/);
+      require('fs').rmSync(require('path').join(__dirname, '..', big.body.image_url), { force: true });
+
+      const svg = await request(app).post('/buzz/upload-image').set(citizen1.headers)
+        .send({ image_data: `data:image/svg+xml;base64,${Buffer.from('<svg onload="alert(1)"/>').toString('base64')}` });
+      expect(svg.status).toBe(400);
+      const lying = await request(app).post('/buzz/upload-image').set(citizen1.headers)
+        .send({ image_data: `data:image/png;base64,${Buffer.from('<html>not a png</html>').toString('base64')}` });
+      expect(lying.status).toBe(400);
+    });
+
+    it('other routes keep the 1 MB body limit', async () => {
+      const res = await request(app).post('/buzz/captions').set(citizen1.headers)
+        .send({ filler: 'x'.repeat(2 * 1024 * 1024) });
+      expect(res.status).toBe(413);
+    });
+
     it('filters drafts for authenticated user', async () => {
       const draftPost = await prisma.buzzPost.create({
         data: {
@@ -699,6 +722,95 @@ describe('Civic Buzz Feature Suite', () => {
       }
       const post = await prisma.buzzPost.findUnique({ where: { id: gatedPostId } });
       expect(post.status).toBe('hidden');
+    });
+  });
+
+  // ─── Admin-only review: take down, restore, review list ─────────────────────
+  describe('Admin-only review', () => {
+    let livePostId, reportedPostId;
+    const staff = {};
+    const newPost = async (caption) => {
+      const post = await prisma.buzzPost.create({
+        data: { author_id: citizen1.user.user_id, linked_type: 'issue', linked_id: testEntity.entity_id, template: 'awareness', style: 'informative', caption, status: 'published' },
+      });
+      createdPostIds.push(post.id);
+      return post.id;
+    };
+    const moderate = (who, id, body) => request(app).post(`/buzz/${id}/moderate`).set(who.headers).send(body);
+
+    beforeAll(async () => {
+      staff.coordinator_area = await createTestUser({ role: 'coordinator_area', assignedArea: 'Kothrud' });
+      staff.coordinator_general = await createTestUser({ role: 'coordinator_general' });
+      staff.director = await createTestUser({ role: 'director' });
+      livePostId = await newPost('Admin review: live post.');
+      reportedPostId = await newPost('Admin review: reported post.');
+    });
+
+    it('only the admin can take a post down or restore it', async () => {
+      for (const who of [citizen2, staff.coordinator_area, staff.coordinator_general, staff.director]) {
+        expect((await moderate(who, livePostId, { action: 'take_down', note: 'x' })).status).toBe(403);
+      }
+      expect((await prisma.buzzPost.findUnique({ where: { id: livePostId } })).status).toBe('published');
+    });
+
+    it('the admin takes a post down with a note; it leaves the feed and stays visible to admin and author only', async () => {
+      expect((await moderate(adminUser, livePostId, { action: 'take_down' })).status).toBe(400);
+      const res = await moderate(adminUser, livePostId, { action: 'take_down', note: 'Shows a private house number.' });
+      expect(res.status).toBe(200);
+      expect((await prisma.buzzPost.findUnique({ where: { id: livePostId } })).status).toBe('hidden');
+      const note = await prisma.buzzReport.findUnique({ where: { post_id_user_id: { post_id: livePostId, user_id: adminUser.user.user_id } } });
+      expect(note.reason).toBe('Taken down by admin: Shows a private house number.');
+
+      const feed = await request(app).get('/buzz?limit=50');
+      expect(feed.body.data.map((p) => p.id)).not.toContain(livePostId);
+      expect((await request(app).get(`/buzz/${livePostId}`)).status).toBe(404);
+      expect((await request(app).get(`/buzz/${livePostId}`).set(staff.coordinator_area.headers)).status).toBe(404);
+      expect((await request(app).get(`/buzz/${livePostId}`).set(staff.director.headers)).status).toBe(404);
+      expect((await request(app).get(`/buzz/${livePostId}`).set(adminUser.headers)).status).toBe(200);
+      expect((await request(app).get(`/buzz/${livePostId}`).set(citizen1.headers)).status).toBe(200);
+
+      // Already down: cannot be taken down again.
+      expect((await moderate(adminUser, livePostId, { action: 'take_down', note: 'again' })).status).toBe(409);
+    });
+
+    it('the review list (admin only) shows taken-down and reported posts with the reasons', async () => {
+      await request(app).post(`/buzz/${reportedPostId}/report`).set(citizen2.headers).send({ reason: 'Looks misleading' });
+
+      expect((await request(app).get('/buzz?review=1')).status).toBe(401);
+      expect((await request(app).get('/buzz?review=1').set(staff.coordinator_area.headers)).status).toBe(403);
+      const res = await request(app).get('/buzz?review=1&limit=50').set(adminUser.headers);
+      expect(res.status).toBe(200);
+      const byId = Object.fromEntries(res.body.data.map((p) => [p.id, p]));
+      expect(byId[livePostId]).toEqual(expect.objectContaining({ status: 'hidden', report_count: 1 }));
+      expect(byId[livePostId].report_reasons).toEqual(['Taken down by admin: Shows a private house number.']);
+      expect(byId[reportedPostId]).toEqual(expect.objectContaining({ status: 'published', report_count: 1, report_reasons: ['Looks misleading'] }));
+    });
+
+    it('the admin restores a taken-down post; its reports are cleared as reviewed', async () => {
+      expect((await moderate(staff.coordinator_area, livePostId, { action: 'restore' })).status).toBe(403);
+      const res = await moderate(adminUser, livePostId, { action: 'restore' });
+      expect(res.status).toBe(200);
+      expect((await prisma.buzzPost.findUnique({ where: { id: livePostId } })).status).toBe('published');
+      expect(await prisma.buzzReport.count({ where: { post_id: livePostId } })).toBe(0);
+      expect((await moderate(adminUser, livePostId, { action: 'restore' })).status).toBe(409);
+      expect((await moderate(adminUser, livePostId, { action: 'archive' })).status).toBe(400);
+    });
+
+    it('meme studio moderation is admin only too', async () => {
+      expect((await request(app).get('/meme/campaigns').set(staff.coordinator_area.headers)).status).toBe(403);
+      expect((await request(app).get('/meme/campaigns').set(staff.coordinator_general.headers)).status).toBe(403);
+      expect((await request(app).get('/meme/campaigns').set(adminUser.headers)).status).toBe(200);
+
+      const campaignType = await prisma.entityType.findFirst({ where: { name: 'Civic Campaign' } });
+      if (!campaignType) return;
+      const campaign = await prisma.entity.create({
+        data: { entity_type_id: campaignType.entity_type_id, owner_user_id: citizen1.user.user_id, name: 'Admin review meme', area: 'Kothrud', status: 'pending_review' },
+      });
+      const decide = (who) => request(app).post(`/meme/campaigns/${campaign.entity_id}/transition`).set(who.headers).send({ to_status: 'published' });
+      expect((await decide(staff.coordinator_area)).status).toBe(403);
+      expect((await prisma.entity.findUnique({ where: { entity_id: campaign.entity_id } })).status).toBe('pending_review');
+      expect((await decide(adminUser)).status).toBe(200);
+      expect((await prisma.entity.findUnique({ where: { entity_id: campaign.entity_id } })).status).toBe('published');
     });
   });
 });

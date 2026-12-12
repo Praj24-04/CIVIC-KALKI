@@ -22,7 +22,49 @@ const { executeWorkflowTransition, getWorkflowMasterRules, validateWorkflowTrans
 const { applyLocationVisibility, applyLocationVisibilityMany } = require('../services/locationVisibility');
 const prisma = require('../db');
 const { getNotificationFeed } = require('../services/notificationFeed');
-const { assertCanWriteEntity, diffChanges, writeAudit, assertOwnerOrStaff, viewerLevel, redactOwnerForViewer, ownerSelectFor, isPublicStatus, PUBLIC_STATUS, STAFF_ROLES } = require('../services/entityAccess');
+const { assertCanWriteEntity, diffChanges, writeAudit, assertOwnerOrStaff, viewerLevel, redactOwnerForViewer, ownerSelectFor, STAFF_ROLES } = require('../services/entityAccess');
+const { afterApprovalWhere, isAfterApproval } = require('../services/publicStages');
+const { upload, discardUploadedFiles } = require('../services/uploadStorage');
+const { stepFieldsFor, MAX_FILES } = require('../services/stepFields');
+
+// Photos sent with a workflow move (multipart field "photos"). A JSON request
+// passes through untouched. Upload errors (too many files, wrong type) are 400s.
+function takeStepPhotos(req, res, next) {
+  upload.array('photos', MAX_FILES)(req, res, (err) => {
+    if (err) {
+      if (!err.statusCode) err.statusCode = 400;
+      return next(err);
+    }
+    return next();
+  });
+}
+
+/**
+ * The record's latest workflow step, with its note and the files that came with
+ * it (an AuditLog row written by executeWorkflowTransition). For the owner and
+ * staff only: the files are attachments.
+ */
+async function latestStep(entityId) {
+  const row = await prisma.auditLog.findFirst({
+    where: { entity_id: entityId, action: 'status_transition' },
+    orderBy: [{ datetime: 'desc' }, { audit_id: 'desc' }],
+    include: { actorUser: { select: { name: true, role: true } } },
+  });
+  if (!row) return null;
+  const sf = row.changes && row.changes.step_files;
+  return {
+    from_status: row.old_status,
+    to_status: row.new_status,
+    note: row.reason || null,
+    by: row.actorUser ? row.actorUser.name : row.user || null,
+    by_role: row.actorUser ? row.actorUser.role : null,
+    at: row.datetime,
+    files_label: sf ? sf.label || null : null,
+    files: sf && Array.isArray(sf.files)
+      ? sf.files.map((f) => ({ file_id: f.file_id, file_name: f.file_name, url: `/uploads/${encodeURIComponent(f.path)}` }))
+      : [],
+  };
+}
 
 // Largest page a client may ask for.
 const MAX_PAGE_SIZE = 100;
@@ -111,8 +153,23 @@ router.get('/entity-types', async (req, res, next) => {
   try {
     const types = await prisma.entityType.findMany({
       orderBy: { entity_type_id: 'asc' },
+      include: {
+        workflowMasters: { where: { trigger: { equals: 'draft', mode: 'insensitive' } }, select: { stage: true, action: true } },
+        _count: { select: { formMasters: true } },
+      },
     });
-    return res.status(200).json({ success: true, data: types });
+    // can_start: may this caller file a record of this module? Only when the module
+    // has a form and its workflow lets the caller's role send a draft on
+    // (draft → …, not "deleted"). Civic Campaign is filed through Civic Buzz only
+    // (POST /entities refuses it). Signed-out callers start nothing.
+    const role = String(req.user?.role || '').toLowerCase();
+    const data = types.map(({ workflowMasters, _count, ...type }) => ({
+      ...type,
+      can_start: Boolean(role) && type.name !== 'Civic Campaign' && _count.formMasters > 0
+        && workflowMasters.some((w) => String(w.action || '').trim().toLowerCase() !== 'deleted'
+          && String(w.stage || '').split(',').map((x) => x.trim().toLowerCase()).includes(role)),
+    }));
+    return res.status(200).json({ success: true, data });
   } catch (err) {
     return next(err);
   }
@@ -415,9 +472,13 @@ router.get('/', async (req, res, next) => {
       where.area = String(req.query.area).trim();
     }
 
-    // Anonymous visitors see approved records only, whatever status they ask for
+    // Anonymous visitors see public records only (approved or past it). A status
+    // they ask for narrows that; anything else is ignored.
     if (!req.user) {
-      where.status = { equals: PUBLIC_STATUS, mode: 'insensitive' };
+      const asked = typeof where.status === 'string' ? where.status.toLowerCase() : '';
+      delete where.status;
+      where.AND = [...(where.AND || []), afterApprovalWhere()];
+      if (asked) where.AND.push({ status: { equals: asked, mode: 'insensitive' } });
     }
 
     // Coordinators list the records that are theirs to handle: an area coordinator
@@ -429,7 +490,7 @@ router.get('/', async (req, res, next) => {
       if (ward) where.area = ward;
       else where.entity_id = -1;
     } else if (req.user && req.user.role === 'coordinator_general') {
-      where.AND = [{ OR: [{ area: null }, { area: '' }, { area: { equals: 'unassigned', mode: 'insensitive' } }] }];
+      where.AND = [...(where.AND || []), { OR: [{ area: null }, { area: '' }, { area: { equals: 'unassigned', mode: 'insensitive' } }] }];
     }
 
     // Citizens can strictly only view entities initiated by themselves
@@ -551,7 +612,7 @@ router.get('/nearby', async (req, res, next) => {
         entityType: {
           location_visibility: 'public_when_approved',
         },
-        status: { equals: 'approved', mode: 'insensitive' },
+        AND: [afterApprovalWhere()],
         latitude: {
           not: null,
           gte: minLat,
@@ -951,6 +1012,9 @@ router.get('/:id/workflow', verifyToken, async (req, res, next) => {
           action: rule.action,
           to_status: rule.action,
           role: rule.stage,
+          // Files this move needs (step fields), e.g. a photo of the finished work.
+          stepFields: (await stepFieldsFor(entity.entity_type_id, rule.action))
+            .map(({ parameter_id, label, required, accept }) => ({ parameter_id, label, required, accept })),
         });
       }
     }
@@ -962,6 +1026,12 @@ router.get('/:id/workflow', verifyToken, async (req, res, next) => {
         entityTypeId: entity.entity_type_id,
         isMetadataDriven: rules.length > 0,
         configuredRulesCount: rules.length,
+        // Approved or a later step in its module: anyone may see it (services/publicStages.js).
+        isPublic: isAfterApproval(entity),
+        // Note and files of the latest step (owner and staff only: files are attachments).
+        latestStep: viewerLevel(entity, req.user) === 'public' ? null : await latestStep(entityId),
+        // The module's workflow goes on after approval (work started → resolved → closed).
+        hasResolutionSteps: rules.some((r) => String(r.trigger || '').trim().toLowerCase() === 'approved'),
         allowedTransitions: allowed,
       },
     });
@@ -974,18 +1044,23 @@ router.get('/:id/workflow', verifyToken, async (req, res, next) => {
 // POST /entities/:id/transition
 // Protected metadata-driven workflow step: executes state transition.
 // ─────────────────────────────────────────────────────────────────────────────
-router.post('/:id/transition', verifyToken, checkRole(['citizen', 'coordinator_area', 'coordinator_general', 'director', 'admin']), async (req, res, next) => {
+router.post('/:id/transition', verifyToken, checkRole(['citizen', 'coordinator_area', 'coordinator_general', 'director', 'admin']), takeStepPhotos, async (req, res, next) => {
+  // Photos multer already saved are removed again whenever the move is refused.
+  const fail = (err) => {
+    discardUploadedFiles(req.files);
+    return next(err);
+  };
   try {
     const entityId = parsePositiveInt(req.params.id, 'id');
     const { to_status, reason } = req.body;
 
     if (!to_status || typeof to_status !== 'string' || to_status.trim() === '') {
-      return next(createError('"to_status" is required and must be a non-empty string.', 400));
+      return fail(createError('"to_status" is required and must be a non-empty string.', 400));
     }
 
     const normalizedToStatus = to_status.trim().toLowerCase();
     if (normalizedToStatus === 'rejected' && (!reason || typeof reason !== 'string' || reason.trim() === '')) {
-      return next(createError('A reason is required when rejecting an entity.', 400));
+      return fail(createError('A reason is required when rejecting an entity.', 400));
     }
 
     const target = await prisma.entity.findUnique({
@@ -993,7 +1068,7 @@ router.post('/:id/transition', verifyToken, checkRole(['citizen', 'coordinator_a
       include: { entityType: { select: { name: true } } },
     });
     if (target?.entityType?.name === 'Civic Campaign') {
-      return next(createError('Civic Campaign status changes must use the moderated Civic Buzz workflow.', 403));
+      return fail(createError('Civic Campaign status changes must use the moderated Civic Buzz workflow.', 403));
     }
 
     const result = await executeWorkflowTransition({
@@ -1001,6 +1076,7 @@ router.post('/:id/transition', verifyToken, checkRole(['citizen', 'coordinator_a
       toStatus: normalizedToStatus,
       reason,
       user: req.user,
+      files: req.files || [],
     });
 
     // Apply location visibility to the updated entity before returning
@@ -1023,7 +1099,7 @@ router.post('/:id/transition', verifyToken, checkRole(['citizen', 'coordinator_a
       message: `Entity ${entityId} transitioned from "${result.previousStatus}" to "${result.newStatus}".`,
     });
   } catch (err) {
-    return next(err);
+    return fail(err);
   }
 });
 

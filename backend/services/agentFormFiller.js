@@ -31,6 +31,7 @@ const locator = require('./locator');
 const placeSpelling = require('./placeSpelling');
 const { validateWorkflowTransition, executeWorkflowTransition } = require('./workflowEngine');
 const { firstWorkflowStatus } = require('./ruleEngine');
+const { isStepField } = require('./stepFields');
 
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const FILE_FIELD_TYPES = new Set(['file', 'upload', 'image', 'attachment']);
@@ -144,7 +145,8 @@ async function loadServiceCatalog(role) {
     .filter((t) => !NOT_GENERIC.has(String(t.name).toLowerCase()))
     .map((t) => {
       const form = t.formMasters[0];
-      const params = form.sections.flatMap((s) => s.subsections.flatMap((ss) => ss.parameters));
+      // Step fields (e.g. proof of fix) are filled in by a later workflow step, never by the citizen.
+      const params = form.sections.flatMap((s) => s.subsections.flatMap((ss) => ss.parameters)).filter((p) => !isStepField(p));
       const strong = new Set([...understanding.tokens(t.name), ...understanding.tokens(t.description)]);
       const weak = new Set();
       for (const s of form.sections) understanding.tokens(s.section_name).forEach((w) => weak.add(w));
@@ -459,8 +461,8 @@ const PHOTO_QUESTION = 'Do you have a photo of it? A picture helps the team see 
 // Words a reworded question must still contain to be about the same thing.
 const PLACE_WORDS = ['where', 'landmark', 'street', 'spot', 'location', 'exactly', 'road', 'near'];
 const PHOTO_WORDS = ['photo', 'picture', 'image'];
-const PLACE_CHIPS = [{ label: '📍 Use where I am', value: '__share_location' }, { label: 'Skip', value: 'skip' }];
-const PHOTO_CHIPS = [{ label: '📷 Add a photo', value: '__attach_photo' }, { label: 'No photo', value: 'no photo' }];
+const PLACE_CHIPS = [{ label: 'Use where I am', value: '__share_location' }, { label: 'Skip', value: 'skip' }];
+const PHOTO_CHIPS = [{ label: 'Add a photo', value: '__attach_photo' }, { label: 'No photo', value: 'no photo' }];
 const SKIP = /^(skip|no|nope|none|nothing|no photo|no photos|no picture|not now|later|i don t have (one|any|a photo)|dont have (one|any)|don t have (one|any)|i don t know|not sure|n a)$/;
 const HERE = /(__share_location|share location|where i am|right here|it s here|this spot|my location|current location)/;
 
@@ -468,7 +470,11 @@ const STATUS_WORDS = {
   draft: 'saved, not sent yet',
   submitted: 'received, waiting for review',
   coordinator_approved: 'checked, waiting for final approval',
-  approved: 'approved',
+  approved: 'approved, waiting for work to start',
+  in_progress: 'being worked on',
+  resolved: 'marked as fixed; please open it and confirm whether it is',
+  reopened: 'reopened, back with the team',
+  closed: 'fixed and closed',
   rejected: 'not accepted',
 };
 const plainStatus = (s) => STATUS_WORDS[String(s || '').toLowerCase()] || String(s || 'in progress').replace(/_/g, ' ');

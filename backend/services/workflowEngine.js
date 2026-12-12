@@ -12,6 +12,10 @@
 
 const prisma = require('../db');
 const { checkAndFireRules } = require('./ruleEngine');
+const { NOTE_REQUIRED_STATUSES } = require('../constants/statuses');
+const { isAfterApproval } = require('./publicStages');
+const { stepFieldsFor, checkStepFiles } = require('./stepFields');
+const { notifyStep } = require('./notify');
 
 function createHttpError(message, statusCode) {
   const err = new Error(message);
@@ -58,7 +62,8 @@ function areaScopeError(entity, actorRole, actorAssignedArea) {
  * Who may change a record's own data (fields, values, files) or withdraw it.
  * One rule, used by every write route and by the "deleted" transition:
  *   - staff must be within their area scope; other users must own the record (403);
- *   - approved, rejected and deleted records are locked for everyone (409);
+ *   - rejected and deleted records, and approved ones through every resolution
+ *     step after approval, are locked for everyone (409);
  *   - a draft may be changed by its owner or by in-scope staff;
  *   - past draft, only while the workflow gives this actor a move from the
  *     record's current status (it is their turn); otherwise locked (409).
@@ -79,7 +84,9 @@ async function canActorWrite({ entity, actorRole, actorUserId, actorAssignedArea
     return { allowed: false, code: 403, reason: 'You do not have permission to modify this entity.' };
   }
 
-  if (TERMINAL_STATUSES.includes(status)) {
+  // Locked once approved, through every step the module's workflow has after
+  // approval (services/publicStages.js); only the status moves on from there.
+  if (TERMINAL_STATUSES.includes(status) || isAfterApproval(entity)) {
     return { allowed: false, code: 409, reason: `This record is "${status}" and can no longer be changed.` };
   }
 
@@ -121,7 +128,7 @@ async function validateWorkflowTransition({
     return { allowed: false, reason: 'Deleted entities cannot transition states.' };
   }
 
-  if (currentStatus === 'approved' || currentStatus === 'rejected') {
+  if (currentStatus === 'rejected') {
     return { allowed: false, reason: `Entity is in terminal state "${currentStatus}".` };
   }
 
@@ -173,6 +180,12 @@ async function validateWorkflowTransition({
     // ── Fallback: Legacy Standard Workflow Validation ────────────────────────
     console.warn(`[WORKFLOW ENGINE FALLBACK] No WorkflowMaster rules found for entity_type_id ${entity.entity_type_id}. Using standard fallback lifecycle.`);
 
+    // Without metadata, approval ends the lifecycle. With metadata, the module's
+    // rows decide: a status with no row leading out of it allows no move.
+    if (currentStatus === 'approved') {
+      return { allowed: false, reason: `Entity is in terminal state "${currentStatus}".`, source: 'fallback' };
+    }
+
     let allowed = false;
 
     if (actorRole === 'citizen' && currentStatus === 'draft' && normalizedTarget === 'submitted') {
@@ -205,11 +218,18 @@ async function validateWorkflowTransition({
 /**
  * Execute a valid status transition for an entity.
  */
+/**
+ * `files` (optional): files multer already saved for this move. They are
+ * accepted only for the move's step fields (services/stepFields.js) and are
+ * recorded in the same transaction as the move. The caller removes them from
+ * disk if this throws.
+ */
 async function executeWorkflowTransition({
   entityId,
   toStatus,
   reason,
   user,
+  files = [],
 }) {
   const parsedId = Number(entityId);
 
@@ -223,6 +243,15 @@ async function executeWorkflowTransition({
   }
 
   const normalizedToStatus = String(toStatus).trim().toLowerCase();
+
+  if (NOTE_REQUIRED_STATUSES.includes(normalizedToStatus) && !(typeof reason === 'string' && reason.trim())) {
+    const what = {
+      rejected: 'why it is rejected',
+      resolved: 'what was done to fix it',
+      reopened: 'what is still wrong',
+    }[normalizedToStatus];
+    throw createHttpError(`A note is required for this step: say ${what}.`, 400);
+  }
 
   // Fetch actor assigned area and role from DB if user_id is provided
   let actorAssignedArea = user.assignedArea || user.assigned_area || null;
@@ -252,6 +281,10 @@ async function executeWorkflowTransition({
 
   const previousStatus = entity.status || 'draft';
 
+  // Photos (or other files) the move needs, checked once the actor may make it.
+  const stepFields = await stepFieldsFor(entity.entity_type_id, normalizedToStatus);
+  const fileField = checkStepFiles(stepFields, files);
+
   // One transaction: status change, audit log, approval history, and — on approval —
   // every entity the rule engine creates. If a rule fails, nothing is committed and
   // the entity keeps its previous status.
@@ -271,6 +304,23 @@ async function executeWorkflowTransition({
     }
     const updated = await tx.entity.findUnique({ where: { entity_id: parsedId } });
 
+    // The move's files: one FileRepository row each, and the field's value lists them.
+    const stepFiles = [];
+    if (fileField) {
+      for (const file of files) {
+        const row = await tx.fileRepository.create({
+          data: { entity_id: parsedId, parameter_id: fileField.parameter_id, file_name: file.originalname, path: file.filename },
+        });
+        stepFiles.push({ file_id: row.file_id, file_name: row.file_name, path: row.path });
+      }
+      const names = stepFiles.map((f) => f.file_name).join(', ');
+      await tx.parameterValue.upsert({
+        where: { entity_id_parameter_id: { entity_id: parsedId, parameter_id: fileField.parameter_id } },
+        update: { value: names },
+        create: { entity_id: parsedId, parameter_id: fileField.parameter_id, value: names },
+      });
+    }
+
     await tx.auditLog.create({
       data: {
         entity_id: parsedId,
@@ -280,6 +330,10 @@ async function executeWorkflowTransition({
         old_status: previousStatus,
         new_status: normalizedToStatus,
         reason: reason ? String(reason).trim() : null,
+        // Which files came with this move, so the step can be shown with its proof.
+        changes: fileField
+          ? { step_files: { parameter_id: fileField.parameter_id, field_key: fileField.field_key, label: fileField.label, files: stepFiles } }
+          : undefined,
       },
     });
 
@@ -305,6 +359,16 @@ async function executeWorkflowTransition({
 
     return { updatedEntity: updated, ruleResult: fired };
   }, { maxWait: 10000, timeout: 20000 });
+
+  // Email the people the bell tells (services/notify.js). After the commit, not
+  // awaited: a mail problem is logged and never undoes or delays the step.
+  notifyStep({
+    entityId: parsedId,
+    fromStatus: previousStatus,
+    toStatus: normalizedToStatus,
+    note: reason ? String(reason).trim() : null,
+    actor: { user_id: user.user_id, name: user.name },
+  });
 
   return {
     updatedEntity,

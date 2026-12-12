@@ -64,6 +64,10 @@ const memeRoutes  = require('./routes/meme');           // Civic Meme Studio
 const buzzRoutes  = require('./routes/buzz');           // Civic Buzz
 
 // ── Body parsing (limit set to prevent oversized payloads) ──
+// A rendered Civic Buzz card carries the citizen's photo, so its upload is
+// larger than any other JSON body; only that route gets the higher limit
+// (the route itself caps the decoded image at 10 MB).
+app.use('/buzz/upload-image', express.json({ limit: '8mb' }));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 
@@ -76,6 +80,20 @@ app.use(optionalAuth);
 // ── Health check ──
 app.get('/health', (_req, res) => {
   res.json({ success: true, message: 'CIVIC-KALKI API is running.' });
+});
+
+// ── Which statuses follow approval, per module (services/publicStages.js) ──
+// Reloaded from WorkflowMaster before each request, so a deployed module or an
+// added workflow step counts at once. After /health, which needs no database.
+// If the reload fails (database briefly unreachable), the request goes on with
+// the last answer; never loaded means "approved" alone is public: fail-closed.
+// Routes that need the database report their own error.
+const publicStages = require('./services/publicStages');
+app.use((_req, _res, next) => {
+  publicStages.refresh().then(() => next(), (err) => {
+    console.warn('[publicStages] reload failed; using the last known stages:', err && err.message);
+    next();
+  });
 });
 
 // ── Route mounting ──

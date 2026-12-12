@@ -114,9 +114,9 @@ function renderCapabilityDirectory(container, entityTypes) {
           <a href="/entities?entity_type_id=${t.entity_type_id}" class="btn btn-secondary" style="flex:1; text-align:center; font-size:0.85rem;">
             Explore Cases
           </a>
-          <a href="/entities/new?entity_type_id=${t.entity_type_id}" class="btn btn-translucent-orange" style="flex:1; text-align:center; font-size:0.85rem;">
+          ${t.can_start ? `<a href="/entities/new?entity_type_id=${t.entity_type_id}" class="btn btn-translucent-orange" style="flex:1; text-align:center; font-size:0.85rem;">
             ${escapeHtml(pres.actionLabel)} →
-          </a>
+          </a>` : ''}
         </div>
         ${canEditAssistant() ? `
         <button type="button" class="btn btn-ghost btn-sm" data-assistant-settings="${t.entity_type_id}" style="margin-top:10px; align-self:flex-start; font-size:0.8rem;">

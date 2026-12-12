@@ -13,7 +13,7 @@
  * - No free-form canvas, no extra templates, no image editing.
  */
 
-import { toPng } from 'html-to-image';
+import { toJpeg } from 'html-to-image';
 import { BI } from './CivicBuzzIcons.js';
 
 function escapeHtml(str) {
@@ -232,14 +232,17 @@ export function renderCardHtml({
 }
 
 /**
- * Render a DOM node to a high-resolution PNG Data URL via html-to-image.
+ * Render a card DOM node to a high-resolution image data URL via html-to-image.
+ * JPEG, not PNG: with a real photo as the background a PNG is several MB, a
+ * JPEG a few hundred KB, and the card has no transparency to keep.
  */
-export async function renderTemplateToPng(domNode) {
-  if (!domNode) throw new Error('DOM node is required for PNG rendering.');
+export async function renderTemplateToImage(domNode) {
+  if (!domNode) throw new Error('DOM node is required for card rendering.');
 
-  return await toPng(domNode, {
-    quality: 0.95,
+  return await toJpeg(domNode, {
+    quality: 0.9,
     pixelRatio: 2,
+    backgroundColor: '#0f172a',
     skipFonts: false,
     cacheBust: true,
   });

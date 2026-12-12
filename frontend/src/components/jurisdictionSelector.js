@@ -18,6 +18,7 @@
  */
 
 import { jurisdictions as apiJurisdictions } from '../api.js';
+import { icon } from './icons.js';
 
 const LEVELS = [
   { type: 'country', label: 'Country' },
@@ -363,7 +364,7 @@ export class JurisdictionSelector {
       if (india) {
         const pinnedHeader = document.createElement('li');
         pinnedHeader.className = 'jsel-divider';
-        pinnedHeader.textContent = '★ Pinned / Quick Select';
+        pinnedHeader.innerHTML = `${icon('star', { size: 12 })} Pinned / Quick Select`;
         listEl.appendChild(pinnedHeader);
 
         const indiaEl = this._createOptionElement(levelIdx, india, trimmed, 0);

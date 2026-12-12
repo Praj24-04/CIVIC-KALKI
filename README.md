@@ -36,7 +36,15 @@ Then open <http://localhost:5173>.
 4. applies the database migrations;
 5. seeds the modules, the demo accounts and the demo records.
 
-`npm run dev` starts the backend (port 3000) and the frontend (port 5173) together. Ctrl+C stops both.
+`npm run dev` starts the backend (port 3000), waits until it answers, then starts the frontend (port 5173). Open the app once it prints the Frontend line. Ctrl+C stops both.
+
+### Email notifications
+
+Every workflow step emails the people the bell tells: the person who filed the record, and the staff whose turn it is (a ward coordinator only for their own ward). Nobody is emailed about their own action.
+
+- **Nothing configured (default):** each email is written to `backend/outbox/` as an `.eml` file (open it with any mail app or a text editor). Nothing leaves the machine.
+- **Real email:** set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` in `backend/.env` (see `backend/.env.local.example`) and restart `npm run dev`. With Gmail, use an [app password](https://support.google.com/accounts/answer/185833), not your normal password.
+- A mail problem is logged and never blocks a step. The demo accounts use `@example.com`, which cannot receive mail; give a test account a real address to see it arrive.
 
 ### Demo accounts
 

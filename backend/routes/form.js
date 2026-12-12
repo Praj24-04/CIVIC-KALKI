@@ -12,6 +12,7 @@
  */
 
 const express = require('express');
+const { isStepField } = require('../services/stepFields');
 const router = express.Router();
 const prisma = require('../db');
 const { verifyToken, checkRole } = require('../middleware/auth');
@@ -384,6 +385,8 @@ router.get('/forms/:formId/schema', async (req, res, next) => {
           subsection_name: sub.subsection_name,
           title: sub.subsection_name,
           parameters: sub.parameters.reduce((acc, p) => {
+            // Filled in by a later workflow step (e.g. proof of fix), not when filing.
+            if (isStepField(p)) return acc;
             const fieldKey = p.field_key ? String(p.field_key).trim() : '';
             const paramLabel = p.label ? String(p.label).trim() : '';
             if (!fieldKey || !paramLabel) {
@@ -440,7 +443,7 @@ async function moduleParams(entityTypeId) {
     where: { subsectionMaster: { sectionMaster: { formMaster: { entity_type_id: entityTypeId } } } },
     orderBy: [{ subsection_id: 'asc' }, { display_order: 'asc' }, { parameter_id: 'asc' }],
     select: { parameter_id: true, label: true, field_key: true, field_type: true, mandatory: true, options: true },
-  });
+  }).then((params) => params.filter((p) => !isStepField(p)));
 }
 
 /** Does this module's workflow give citizens a move after sending (such as escalating)? */

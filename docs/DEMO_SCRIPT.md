@@ -12,7 +12,7 @@ From the readiness review. Follow these and nothing in the script hits a known g
 
 1. **Test AI with the real key first:** `npm run ai:check` on the demo laptop. If it says NOT READY, either fix what it names (usually `GEMINI_MODEL`) or remove the key and use the AI-down path.
 2. **Always choose a ward** when filing (India → Maharashtra → Pune → Kothrud). The form now refuses a partial location, with a message.
-3. **Say "approved", not "resolved".** There is no resolution step.
+3. **Approval is not the end for a grievance.** After approval the Kothrud coordinator can **Start Work**, then **Mark as Fixed** (a note and a photo of the finished work are required; have a photo ready on the demo laptop); the citizen sees the note and photo in **The team says this is fixed** and answers **Yes, It Is Fixed** or **Not Fixed: Reopen**. Initiatives still end at approval.
 4. **Do not open** the reports "Unreconciled Transactions" or "Governance Exception Config".
 5. **Leave the general coordinator out.** Nothing a citizen files reaches that role.
 6. **A rejected request cannot be resubmitted.** Show the reason in the activity log if you demo a rejection.

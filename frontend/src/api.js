@@ -6,6 +6,25 @@ import { clearAuth } from './auth.js';
 
 const BASE = '/api';
 
+// Files the server stores under /uploads are served by the API (GET /uploads/:name),
+// so in the browser their address goes through the same /api prefix as every call.
+// Other addresses (data: URLs, absolute URLs, app assets) are returned unchanged.
+export function mediaUrl(url) {
+  if (typeof url !== 'string' || !url) return url;
+  return url.startsWith('/uploads/') ? `${BASE}${url}` : url;
+}
+
+// A response without a JSON body did not come from the API: the dev proxy
+// answers an empty 5xx when the backend is not listening (still starting,
+// stopped or crashed). Say that, instead of blaming the user's input.
+const SERVER_UNREACHABLE = 'Cannot reach the CIVIC-KALKI server. Please try again in a moment.';
+function readJson(res) {
+  return res.json().catch(() => ({
+    success: false,
+    error: res.status >= 500 ? SERVER_UNREACHABLE : `Unexpected server response (HTTP ${res.status})`,
+  }));
+}
+
 export async function request(method, path, body = null, options = {}) {
   const headers = {
     'Content-Type': 'application/json',
@@ -30,7 +49,7 @@ export async function request(method, path, body = null, options = {}) {
     window.dispatchEvent(new CustomEvent('auth:expired'));
   }
 
-  const data = await res.json().catch(() => ({ success: false, error: 'Invalid server response' }));
+  const data = await readJson(res);
 
   if (!res.ok) {
     const err = new Error(data.error || `HTTP ${res.status}`);
@@ -39,6 +58,32 @@ export async function request(method, path, body = null, options = {}) {
     throw err;
   }
 
+  return data;
+}
+
+// Multipart POST (fields + files), for steps that take photos. The browser sets
+// the multipart Content-Type itself, so only the CSRF header is added.
+export async function sendForm(path, fields, files, fileField) {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) if (v !== null && v !== undefined) form.append(k, v);
+  for (const f of files) form.append(fileField, f);
+  const res = await fetch(`${BASE}${path}`, {
+    method: 'POST',
+    headers: { 'X-Requested-With': 'ck-web' },
+    credentials: 'include',
+    body: form,
+  });
+  if (res.status === 401) {
+    clearAuth();
+    window.dispatchEvent(new CustomEvent('auth:expired'));
+  }
+  const data = await readJson(res);
+  if (!res.ok) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 
@@ -59,6 +104,8 @@ export const admin = {
   },
   getUser:   (id)          => request('GET', `/admin/users/${id}`),
   setRole:   (id, role, assignedArea) => request('POST', `/admin/users/${id}/role`, { role, assignedArea }),
+  // Add an account with a role; the response carries a temporary password, once.
+  createUser: (body)       => request('POST', '/admin/users', body),
 };
 
 // ── Entities ──────────────────────────────────────────────────────────────
@@ -74,7 +121,9 @@ export const entities = {
   create:     (body)            => request('POST',   '/entities', body),
   update:     (id, body)        => request('PUT',    `/entities/${id}`, body),
   softDelete: (id)              => request('DELETE', `/entities/${id}`),
-  transition: (id, to_status, reason) => request('POST', `/entities/${id}/transition`, { to_status, reason }),
+  transition: (id, to_status, reason, photos = []) => (photos.length
+    ? sendForm(`/entities/${id}/transition`, { to_status, reason }, photos, 'photos')
+    : request('POST', `/entities/${id}/transition`, { to_status, reason })),
   fireRules:  (id, eventType)   => request('POST',   `/entities/${id}/fire-rules`, { eventType }),
   aiAnalysis: (id)              => request('POST',   `/entities/${id}/ai-analysis`),
   casePanel:  (id)              => request('GET',    `/entities/${id}/case-panel`),
@@ -159,7 +208,7 @@ export const files = {
       credentials: 'include',
       body: formData,
     });
-    const data = await res.json().catch(() => ({ success: false, error: 'Invalid response' }));
+    const data = await readJson(res);
     if (!res.ok) {
       const err = new Error(data.error || `HTTP ${res.status}`);
       err.status = res.status;
@@ -214,7 +263,7 @@ export const agent = {
       window.dispatchEvent(new CustomEvent('auth:expired'));
     }
 
-    const data = await res.json().catch(() => ({ success: false, error: 'Invalid server response' }));
+    const data = await readJson(res);
     if (!res.ok) {
       const err = new Error(data.error || `HTTP ${res.status}`);
       err.status = res.status;
@@ -275,6 +324,9 @@ export const buzz = {
   generateCaptions: (body)            => request('POST',  '/buzz/captions', body),
   uploadImage:      (imageData)       => request('POST',  '/buzz/upload-image', { image_data: imageData }),
   report:           (id, reason)      => request('POST',  `/buzz/${id}/report`, { reason }),
+  // Admin only: posts go public directly; the admin takes one down or restores it.
+  reviewList:       (params = {})     => request('GET',   `/buzz?${new URLSearchParams({ ...params, review: '1' })}`),
+  moderate:         (id, action, note) => request('POST', `/buzz/${id}/moderate`, { action, note }),
 };
 
 export const health = () => request('GET', '/health');

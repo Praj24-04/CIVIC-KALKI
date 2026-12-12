@@ -11,7 +11,7 @@
 
 import { getUser, canBuzzParticipate } from '../auth.js';
 import { renderLayout, attachLayoutEvents } from '../components/layout.js';
-import { buzz } from '../api.js';
+import { buzz, mediaUrl } from '../api.js';
 import { toastSuccess, toastError, toastWarning } from '../components/toast.js';
 import { openBuzzShareModal } from '../components/CivicBuzzShare.js';
 import { renderCardHtml, DEFAULT_CIVIC_BG } from '../components/CivicBuzzTemplates.js';
@@ -64,11 +64,7 @@ export async function renderCivicBuzzPost(params) {
     if (post.image_url) {
       cardVisualHtml = `
         <div style="border-radius:16px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,0.12); position:relative; background:#0f172a; aspect-ratio:1/1; display:flex; align-items:center; justify-content:center;">
-          <img src="${escapeHtml(post.image_url)}" alt="${escapeHtml(post.caption)}" style="width:100%; height:100%; object-fit:cover;" onerror="this.src='${DEFAULT_CIVIC_BG}'" />
-          <div class="ck-card-watermark">
-            <span class="ck-wm-flame">${BI.flame(14, 'var(--primary)')}</span>
-            <span class="ck-wm-brand">CIVIC-KALKI</span>
-          </div>
+          <img src="${escapeHtml(mediaUrl(post.image_url))}" alt="${escapeHtml(post.caption)}" style="width:100%; height:100%; object-fit:cover;" onerror="this.onerror=null; this.src='${escapeHtml(DEFAULT_CIVIC_BG)}'" />
         </div>
       `;
     } else {

@@ -10,13 +10,14 @@
  * - "See all" links to the Buzz page (/buzz)
  */
 
-import { buzz } from '../api.js';
+import { buzz, mediaUrl } from '../api.js';
 import { canBuzzParticipate } from '../auth.js';
 import { navigate } from '../router.js';
 import { toast, toastSuccess } from './toast.js';
 import { openBuzzCreateModal } from './CivicBuzzModal.js';
 import { openBuzzShareModal } from './CivicBuzzShare.js';
 import { BI } from './CivicBuzzIcons.js';
+import { icon } from './icons.js';
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, (c) =>
@@ -129,7 +130,9 @@ export async function initCivicBuzzCarousel() {
 
   // Render carousel cards: WHOLE CARD IS CLICKABLE TARGET, Share is small floating icon
   track.innerHTML = posts.map((post, idx) => {
-    const img = post.image_url || DEFAULT_BG;
+    // An uploaded card is finished artwork; draw the caption only without one.
+    const card = mediaUrl(post.image_url);
+    const img = card || DEFAULT_BG;
     const title = post.linked_title || post.caption;
     const subtitle = post.linked_area || '';
     const views = post.views_count || 0;
@@ -154,16 +157,16 @@ export async function initCivicBuzzCarousel() {
     return `
       <div class="ck-buzz-slide" data-index="${idx}" data-post-id="${post.id}" data-linked-id="${post.linked_id || ''}" style="cursor: pointer;" title="View ${escapeHtml(title)}">
         <!-- Image Card with Bold Meme-style Clamped Caption Overlay & Floating Small Share Button -->
-        <div class="ck-buzz-img-box" style="position: relative;">
-          <img src="${escapeHtml(img)}" alt="${escapeHtml(post.caption)}" class="ck-buzz-img" onerror="this.src='${DEFAULT_BG}'" />
-          <div class="ck-buzz-scrim"></div>
+        <div class="ck-buzz-img-box${card ? ' is-card' : ''}" style="position: relative;">
+          <img src="${escapeHtml(img)}" alt="${escapeHtml(post.caption)}" class="ck-buzz-img" onerror="this.onerror=null; this.src='${escapeHtml(DEFAULT_BG)}'" />
+          ${card ? '' : '<div class="ck-buzz-scrim"></div>'}
           
           <!-- Small Floating Share Button in top-right -->
           <button type="button" class="ck-buzz-share-floating" data-action="share-post" data-post-id="${post.id}" data-caption="${escapeHtml(post.caption)}" title="Share" aria-label="Share">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
           </button>
 
-          <!-- Clamped Caption inside Card -->
+          ${card ? '' : `<!-- Clamped Caption inside Card -->
           <div class="ck-buzz-meme-caption" style="display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; text-overflow:ellipsis;">
             ${escapeHtml(post.caption)}
           </div>
@@ -176,7 +179,7 @@ export async function initCivicBuzzCarousel() {
                 ? `<span style="display:inline-flex; align-items:center; gap:4px;">${BI.awareness(11)} AWARENESS</span>` 
                 : `<span style="display:inline-flex; align-items:center; gap:4px;">${BI.flame(11)} MEME</span>`}
             </span>
-          </div>
+          </div>`}
         </div>
 
         <!-- Issue Title & Stats & Action Buttons -->
@@ -339,7 +342,7 @@ export async function initCivicBuzzCarousel() {
       buzz.vote(postId)
         .then(() => {
           toastSuccess('Upvoted civic buzz!');
-          upvoteBtn.innerHTML = '<span>✓</span> Upvoted';
+          upvoteBtn.innerHTML = `${icon('check', { size: 13 })} Upvoted`;
           upvoteBtn.style.color = 'var(--primary)';
         })
         .catch(() => toast('You already supported this post.'));
@@ -350,7 +353,7 @@ export async function initCivicBuzzCarousel() {
     if (followBtn) {
       e.stopPropagation();
       toastSuccess('Following updates on this issue!');
-      followBtn.innerHTML = '<span>✓</span> Following';
+      followBtn.innerHTML = `${icon('check', { size: 13 })} Following`;
       followBtn.style.color = '#10b981';
       return;
     }

@@ -26,20 +26,21 @@ function httpError(message, statusCode) {
   return err;
 }
 
-// The one status at which a record is public. Compared the way the location
-// rules compare it: trimmed and case-insensitive ("Approved" counts).
-const PUBLIC_STATUS = 'approved';
+// A record is public from approval on, through every step its own module's
+// workflow has after approval (services/publicStages.js). Compared trimmed and
+// case-insensitive ("Approved" counts).
+const { isAfterApproval } = require('./publicStages');
 
-function isPublicStatus(status) {
-  return String(status || '').trim().toLowerCase() === PUBLIC_STATUS;
+function isPublicRecord(entity) {
+  return isAfterApproval(entity);
 }
 
 /**
  * How much of a record this caller may see:
  *   'staff'  — a staff role: everything;
  *   'owner'  — the citizen who filed it: everything about their own record;
- *   'public' — anyone else, signed in or not, when the record is approved;
- *   'none'   — anyone else when it is not approved.
+ *   'public' — anyone else, signed in or not, when the record is approved (or past it);
+ *   'none'   — anyone else before approval.
  * Being signed in gives a citizen no access to another citizen's record.
  */
 function viewerLevel(entity, user) {
@@ -48,7 +49,7 @@ function viewerLevel(entity, user) {
     const ownerId = entity ? entity.owner_user_id : null;
     if (ownerId !== null && ownerId !== undefined && Number(ownerId) === Number(user.user_id)) return 'owner';
   }
-  return entity && isPublicStatus(entity.status) ? 'public' : 'none';
+  return entity && isPublicRecord(entity) ? 'public' : 'none';
 }
 
 /**
@@ -173,7 +174,6 @@ module.exports = {
   redactOwnerForViewer,
   publicValues,
   ownerSelectFor,
-  isPublicStatus,
+  isPublicRecord,
   STAFF_ROLES,
-  PUBLIC_STATUS,
 };

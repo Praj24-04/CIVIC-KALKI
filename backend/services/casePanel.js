@@ -20,6 +20,8 @@ const prisma = require('../db');
 const aiClient = require('./aiClient');
 const { getWorkflowMasterRules, validateWorkflowTransition } = require('./workflowEngine');
 const { isPrivateField, STAFF_ROLES } = require('./entityAccess');
+const { NOTE_REQUIRED_STATUSES } = require('../constants/statuses');
+const { isStepField } = require('./stepFields');
 
 const PROMPT_VERSION = 'case-brief/v1';
 const RULES_VERSION = 'case-rules/v1';
@@ -96,7 +98,8 @@ async function loadFormParameters(entityTypeId) {
   });
   const form = forms.find((f) => lower(f.status) === 'active') || forms[0];
   if (!form) return [];
-  return form.sections.flatMap((s) => s.subsections.flatMap((ss) => ss.parameters));
+  // Step fields (e.g. proof of fix) belong to a later step, not to the review checklist.
+  return form.sections.flatMap((s) => s.subsections.flatMap((ss) => ss.parameters)).filter((p) => !isStepField(p));
 }
 
 const isFileParam = (p) => [lower(p.field_type), lower(p.control_type)].some((t) => ['file', 'image'].includes(t));
@@ -288,7 +291,9 @@ function suggestAction({ allowed, checklist, flags }) {
   }
   const required = checklist.filter((i) => i.required);
   const missing = required.filter((i) => !i.present);
-  const forward = allowed.find((t) => t !== 'rejected');
+  // A forward step that needs a note in the person's own words ("what was done
+  // to fix it") is never suggested: a rule cannot write that note.
+  const forward = allowed.find((t) => t !== 'rejected' && !NOTE_REQUIRED_STATUSES.includes(t));
   const canReject = allowed.includes('rejected');
 
   if (missing.length && canReject) {

@@ -329,6 +329,10 @@ const MODULE_DEFINITIONS = [
             parameters: [
               { field_key: 'photo_evidence', label: 'Photo Evidence', field_type: 'file', control_type: 'file', mandatory: false, options: { chat: { role: 'photo' } } },
               { field_key: 'supporting_document', label: 'Supporting Document', field_type: 'file', control_type: 'file', mandatory: false },
+              // Step field (services/stepFields.js): added by the coordinator when marking the
+              // grievance fixed, not by the citizen when filing. The citizen sees it before
+              // confirming the fix or reopening.
+              { field_key: 'proof_of_fix_photo', label: 'Proof of Fix (Photo)', field_type: 'file', control_type: 'file', mandatory: false, options: { step: { status: 'resolved', required: true, accept: ['image/jpeg', 'image/png', 'image/webp'] } } },
             ],
           },
         ],
@@ -784,6 +788,7 @@ if (require.main === module) (async () => {
     await seedCaseFlagConfig();
     await seedAssistantConfig();
     console.log(`  Escalation rows: ${await seedEscalation()} added.`);
+    console.log(`  Resolution rows: ${await seedResolution()} added.`);
 
     await prisma.$disconnect();
   } catch (err) {
@@ -1367,4 +1372,39 @@ async function seedEscalation(client = prisma) {
   return added;
 }
 
-module.exports = { MODULE_DEFINITIONS, ASSISTANT_CONFIG, ESCALATION_TRANSITIONS, seedEscalation };
+// ════════════════════════════════════════════════════════════════════════════
+//  Resolution steps (docs/PLAN.md "Resolution steps"): approval is not the end.
+//  The ward's coordinator starts the work and marks it fixed (with a note); the
+//  citizen who reported it confirms (closed) or reopens it (with a note).
+//  Plain WorkflowMaster rows, like escalation.
+// ════════════════════════════════════════════════════════════════════════════
+
+const COORDINATORS = ['coordinator_area', 'coordinator_general'];
+const RESOLUTION_TRANSITIONS = {
+  Grievance: [
+    ...COORDINATORS.map((stage) => ({ trigger: 'approved', action: 'in_progress', stage })),
+    ...COORDINATORS.map((stage) => ({ trigger: 'in_progress', action: 'resolved', stage })),
+    { trigger: 'resolved', action: 'closed', stage: 'citizen' },
+    { trigger: 'resolved', action: 'reopened', stage: 'citizen' },
+    ...COORDINATORS.map((stage) => ({ trigger: 'reopened', action: 'in_progress', stage })),
+    ...COORDINATORS.map((stage) => ({ trigger: 'reopened', action: 'resolved', stage })),
+  ],
+};
+
+/** Add the resolution rows a module is missing. Returns how many were added. */
+async function seedResolution(client = prisma) {
+  let added = 0;
+  for (const [name, rows] of Object.entries(RESOLUTION_TRANSITIONS)) {
+    const type = await client.entityType.findFirst({ where: { name } });
+    if (!type) continue;
+    for (const row of rows) {
+      const exists = await client.workflowMaster.findFirst({ where: { entity_type_id: type.entity_type_id, ...row } });
+      if (exists) continue;
+      await client.workflowMaster.create({ data: { entity_type_id: type.entity_type_id, ...row } });
+      added += 1;
+    }
+  }
+  return added;
+}
+
+module.exports = { MODULE_DEFINITIONS, ASSISTANT_CONFIG, ESCALATION_TRANSITIONS, seedEscalation, RESOLUTION_TRANSITIONS, seedResolution };

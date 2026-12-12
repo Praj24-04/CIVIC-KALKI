@@ -32,6 +32,28 @@ function isUnassigned(area) {
   return a === '' || a === 'unassigned';
 }
 
+/**
+ * Who is told about one workflow step of a module (from → to). One rule for the
+ * bell and for email (services/notify.js):
+ *   - the NotificationRule roles of that step, when it has any ("owner" = the
+ *     record's owner);
+ *   - otherwise the record's owner plus every role that acts next (the record
+ *     has entered their queue).
+ * @param {Array<{trigger, action, stage, notificationRules?: Array<{notify_role}>}>} typeWorkflows
+ * @returns {{ recipients: Set<string>, configured: boolean, nextRoles: string[] }}
+ */
+function stepRecipients(typeWorkflows, from, to) {
+  const norm = (x) => String(x || '').trim().toLowerCase();
+  const happened = typeWorkflows.filter((w) => norm(w.trigger) === norm(from) && norm(w.action) === norm(to));
+  const configured = happened.flatMap((w) => (w.notificationRules || []).map((r) => norm(r.notify_role))).filter(Boolean);
+  const nextRoles = typeWorkflows.filter((w) => norm(w.trigger) === norm(to)).map((w) => norm(w.stage)).filter(Boolean);
+  return {
+    recipients: new Set(configured.length ? configured : ['owner', ...nextRoles]),
+    configured: configured.length > 0,
+    nextRoles,
+  };
+}
+
 /** Does a role-addressed notification about `entity` reach this user? */
 function roleReaches(role, user, entity) {
   if (user.role !== role) return false;
@@ -126,11 +148,7 @@ async function getNotificationFeed(user, options = {}) {
     if (!to || from === to) continue;
 
     const typeWorkflows = workflows.filter((w) => w.entity_type_id === entity.entity_type_id);
-    const happened = typeWorkflows.filter((w) => norm(w.trigger) === from && norm(w.action) === to);
-    const configured = happened.flatMap((w) => w.notificationRules.map((r) => norm(r.notify_role))).filter(Boolean);
-    const nextRoles = typeWorkflows.filter((w) => norm(w.trigger) === to).map((w) => norm(w.stage)).filter(Boolean);
-
-    const recipients = new Set(configured.length ? configured : ['owner', ...nextRoles]);
+    const { recipients, configured: isConfigured, nextRoles } = stepRecipients(typeWorkflows, from, to);
     const isOwner = entity.owner_user_id !== null && Number(entity.owner_user_id) === userId;
 
     if (isOwner && [...recipients].some((r) => OWNER_ROLES.has(r))) {
@@ -148,7 +166,7 @@ async function getNotificationFeed(user, options = {}) {
     if (roleHit) {
       // Recipients named by a NotificationRule are told about the change itself;
       // only the default "next approver" recipients get a queue entry.
-      const waiting = configured.length === 0 && nextRoles.includes(norm(user.role));
+      const waiting = !isConfigured && nextRoles.includes(norm(user.role));
       // "Waiting for your review" is only true while the record is still in that
       // status. Once it has moved on, the old queue entry is dropped.
       if (waiting && norm(entity.status) !== to) continue;
@@ -167,4 +185,4 @@ async function getNotificationFeed(user, options = {}) {
   return items.slice(0, limit);
 }
 
-module.exports = { getNotificationFeed };
+module.exports = { getNotificationFeed, stepRecipients, roleReaches, OWNER_ROLES };

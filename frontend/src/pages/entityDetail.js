@@ -6,6 +6,8 @@ import { showModal, closeModal } from '../components/modal.js';
 import { navigate } from '../router.js';
 import { getCapabilityPresentation, formatStatusLabel } from '../utils/terminology.js';
 import { renderReadOnlyMapHTML, initReadOnlyMaps } from '../components/ReadOnlyMap.js';
+import { openBuzzCreateModal } from '../components/CivicBuzzModal.js';
+import { icon } from '../components/icons.js';
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, c =>
@@ -64,17 +66,21 @@ export async function renderEntityDetail({ id }) {
     }
     
     document.getElementById('header-title').textContent = entity.name;
-    const memeEligibleStatuses = ['approved', 'coordinator_approved', 'verified', 'in_progress', 'resolved', 'closed'];
-    const isMemeEligible = memeEligibleStatuses.includes(String(entity.status || '').toLowerCase()) && entity.entityType?.name !== 'Civic Campaign';
-    if (isMemeEligible) {
-      const extraActions = document.getElementById('header-extra-actions');
-      if (extraActions) {
-        extraActions.innerHTML = `
-          <a href="/meme/studio/${entity.entity_id}" class="btn btn-secondary" style="display:inline-flex; align-items:center; gap:6px; font-weight:700; border-color:#f59e0b; color:#d97706; background:#fffbeb;">
-            <span>⚡</span> Create Civic Meme
-          </a>
-        `;
-      }
+    // Civic memes are made by citizens (the server lets only citizens create and
+    // submit them; staff moderate), about issues the public can see: approved or a
+    // later step, as the server decides it (workflow isPublic).
+    const extraActions = document.getElementById('header-extra-actions');
+    // It opens the Civic Buzz creator linked to this record: posts go public
+    // directly after their safety check, and the admin reviews them afterwards.
+    if (extraActions && user && user.role === 'citizen' && workflowMeta.isPublic && entity.entityType?.name !== 'Civic Campaign') {
+      extraActions.innerHTML = `
+        <button type="button" id="create-civic-meme-btn" class="btn btn-secondary" style="display:inline-flex; align-items:center; gap:6px; font-weight:700; border-color:#f59e0b; color:#d97706; background:#fffbeb;">
+          ${icon('zap', { size: 16 })} Create Civic Meme
+        </button>
+      `;
+      document.getElementById('create-civic-meme-btn').addEventListener('click', () => {
+        openBuzzCreateModal(entity.entity_id, () => toastSuccess('Your Civic Buzz post is live.'));
+      });
     }
     renderContent(document.getElementById('detail-content'), entity, values, audit, lineage, workflowMeta, moduleReports, user);
   } catch (err) {
@@ -88,21 +94,26 @@ function renderContent(container, entity, values, audit, lineage, workflowMeta, 
   const capability = getCapabilityPresentation(entity.entityType);
 
   // Workflow progress step diagram
+  // Modules whose workflow goes on after approval also show the resolution steps.
   const steps = ['draft', 'submitted', 'coordinator_approved', 'approved'];
-  const currentIndex = steps.indexOf(entity.status) !== -1 ? steps.indexOf(entity.status) : -1;
+  if (workflowMeta.hasResolutionSteps) steps.push('in_progress', 'resolved', 'closed');
+  const lastStep = steps[steps.length - 1];
+  // A reopened record is back at "in progress".
+  const stepStatus = entity.status === 'reopened' ? 'in_progress' : entity.status;
+  const currentIndex = steps.indexOf(stepStatus);
   const isRejected = entity.status === 'rejected';
   
   let workflowHTML = '<div class="workflow-steps mt-4 mb-2">';
   steps.forEach((step, idx) => {
-    const isDone = idx < currentIndex || (idx === currentIndex && !isRejected && entity.status === 'approved');
-    const isCurrent = idx === currentIndex && entity.status !== 'approved';
+    const isDone = idx < currentIndex || (idx === currentIndex && !isRejected && stepStatus === lastStep);
+    const isCurrent = idx === currentIndex && stepStatus !== lastStep;
     const classStr = isRejected && idx === currentIndex ? 'rejected' : (isDone ? 'done' : (isCurrent ? 'current' : ''));
     
     workflowHTML += `
       <div class="workflow-step">
         <div class="workflow-step-node">
           <div class="workflow-step-circle ${classStr}">${idx + 1}</div>
-          <div class="workflow-step-label mt-1">${formatStepName(step)}</div>
+          <div class="workflow-step-label mt-1">${step === 'in_progress' && entity.status === 'reopened' ? 'Reopened' : formatStepName(step)}</div>
         </div>
         ${idx < steps.length - 1 ? `<div class="workflow-step-connector ${isDone ? 'done' : ''}"></div>` : ''}
       </div>
@@ -332,6 +343,7 @@ function renderContent(container, entity, values, audit, lineage, workflowMeta, 
       </div>
 
       <div>
+        ${renderLatestStep(entity, workflowMeta.latestStep, user)}
         <!-- Dynamic Workflow Actions Box -->
         <div class="card" style="border-top: 4px solid var(--primary);">
           <div class="card-header">
@@ -407,7 +419,9 @@ function renderDynamicActions(entity, allowedTransitions, user) {
       if (!target || seenTargets.has(target)) return;
       seenTargets.add(target);
 
-      const isReject = target === 'rejected';
+      const isReject = target === 'rejected' || target === 'reopened';
+      const needsNote = Boolean(NOTE_PROMPTS[target]);
+      const stepFields = Array.isArray(tr.stepFields) ? tr.stepFields : [];
       const label = formatActionLabel(currentStatus, target);
       const btnClass = isReject ? 'btn-danger' : 'btn-primary';
 
@@ -415,7 +429,8 @@ function renderDynamicActions(entity, allowedTransitions, user) {
         <button class="btn ${btnClass} btn-full wf-action-btn mt-2" 
           data-to="${escapeHtml(target)}" 
           data-label="${escapeHtml(label)}"
-          data-reason="${isReject ? 'true' : 'false'}">
+          data-reason="${needsNote ? 'true' : 'false'}"
+          data-step-fields="${escapeHtml(JSON.stringify(stepFields))}">
           ${escapeHtml(label)}
         </button>
       `);
@@ -456,6 +471,74 @@ function renderDynamicActions(entity, allowedTransitions, user) {
   return actions.join('');
 }
 
+// The latest workflow step's note and photos (owner and staff only; the server
+// leaves latestStep out for anyone else). When the team has marked the record
+// fixed, this is the proof the citizen checks before confirming or reopening.
+function renderLatestStep(entity, step, user) {
+  if (!step || (!step.note && !(step.files || []).length)) return '';
+  if (String(step.to_status || '').toLowerCase() !== String(entity.status || '').toLowerCase()) return '';
+  const to = String(step.to_status || '').toLowerCase();
+  const isOwner = user && Number(user.user_id) === Number(entity.owner_user_id);
+  const title = {
+    resolved: 'The team says this is fixed',
+    reopened: 'Reported as not fixed',
+    rejected: 'Why it was not accepted',
+  }[to] || 'Latest update';
+  const ask = to === 'resolved' && isOwner
+    ? '<div style="font-size:13px; color:var(--text-secondary); margin-top:10px;">Look at the photo. Is it really fixed? Answer below.</div>'
+    : '';
+  const when = step.at ? new Date(step.at).toLocaleString() : '';
+  const photos = (step.files || []).map((f) => `
+      <a href="/api${escapeHtml(f.url)}" target="_blank" rel="noopener" title="${escapeHtml(f.file_name)}">
+        <img src="/api${escapeHtml(f.url)}" alt="${escapeHtml(step.files_label || 'Photo')}: ${escapeHtml(f.file_name)}"
+          style="width:100%; max-height:220px; object-fit:cover; border-radius:8px; border:1px solid var(--border);">
+      </a>`).join('');
+  return `
+    <div class="card mb-4" id="latest-step-card" style="border-top: 4px solid ${to === 'resolved' ? 'var(--success, #16a34a)' : 'var(--warning, #d97706)'};">
+      <div class="card-header" style="display:block;">
+        <div class="card-title">${escapeHtml(title)}</div>
+        <div class="card-subtitle" style="margin-top:4px;">${escapeHtml([step.by, when].filter(Boolean).join(' • '))}</div>
+      </div>
+      <div class="card-body" style="padding:16px;">
+        ${step.note ? `<div style="font-size:14px; line-height:1.5; white-space:pre-wrap;">${escapeHtml(step.note)}</div>` : ''}
+        ${photos ? `<div style="display:grid; gap:8px; margin-top:12px;">${photos}</div>` : ''}
+        ${ask}
+      </div>
+    </div>`;
+}
+
+// Steps that need a note, and how the note is asked for. The server refuses
+// these steps without one (constants/statuses.js NOTE_REQUIRED_STATUSES).
+const NOTE_PROMPTS = {
+  rejected: {
+    title: 'Provide Reason for Rejection',
+    label: 'Reason for Rejection',
+    placeholder: 'Please state rationale for rejecting this case...',
+    hint: 'The citizen sees this reason.',
+    confirm: 'Confirm Rejection',
+    missing: 'Reason is required for rejection',
+    danger: true,
+  },
+  resolved: {
+    title: 'Mark as Fixed',
+    label: 'What was done to fix it?',
+    placeholder: 'For example: pothole filled and the road resurfaced on 12 Dec.',
+    hint: 'The citizen who reported it sees this note and is asked to confirm the fix.',
+    confirm: 'Mark as Fixed',
+    missing: 'Say what was done to fix it',
+    danger: false,
+  },
+  reopened: {
+    title: 'Not Fixed: Reopen',
+    label: 'What is still wrong?',
+    placeholder: 'For example: the pothole was filled but has opened up again.',
+    hint: 'The request goes back to the team with your note.',
+    confirm: 'Reopen Request',
+    missing: 'Say what is still wrong',
+    danger: true,
+  },
+};
+
 function formatActionLabel(from, to) {
   const normTo = String(to || '').toLowerCase();
   const normFrom = String(from || '').toLowerCase();
@@ -467,6 +550,10 @@ function formatActionLabel(from, to) {
   if (normFrom === 'coordinator_approved' && normTo === 'approved') return 'Executive Approval (Director)';
   if (normFrom === 'verified' && normTo === 'approved') return 'Executive Approval (Director)';
   if (normTo === 'rejected') return 'Reject Request';
+  if (normTo === 'in_progress') return 'Start Work';
+  if (normTo === 'resolved') return 'Mark as Fixed';
+  if (normTo === 'closed') return 'Yes, It Is Fixed';
+  if (normTo === 'reopened') return 'Not Fixed: Reopen';
   return `Transition to ${to}`;
 }
 
@@ -477,6 +564,9 @@ function formatStepName(step) {
   if (step === 'verified') return 'Verified';
   if (step === 'approved') return 'Approved';
   if (step === 'rejected') return 'Rejected';
+  if (step === 'in_progress') return 'In Progress';
+  if (step === 'resolved') return 'Fixed';
+  if (step === 'closed') return 'Closed';
   return step;
 }
 
@@ -492,31 +582,70 @@ function attachActionListeners(entityId) {
       return;
     }
 
-    if (needsReason) {
+    let stepFields = [];
+    try { stepFields = JSON.parse(btn.getAttribute('data-step-fields') || '[]'); } catch { stepFields = []; }
+    const photoField = stepFields[0] || null;
+
+    if (needsReason || photoField) {
+      const prompt = NOTE_PROMPTS[toStatus] || NOTE_PROMPTS.rejected;
+      const accept = photoField && photoField.accept && photoField.accept.length ? photoField.accept.join(',') : 'image/*';
       showModal({
-        title: 'Provide Reason for Rejection',
+        title: needsReason ? prompt.title : label,
         content: `
+          ${needsReason ? `
           <div class="form-group mb-4">
-            <label class="form-label" for="action-reason">Reason for Rejection <span class="required">*</span></label>
-            <textarea id="action-reason" class="form-control" rows="3" placeholder="Please state rationale for rejecting this case..." required></textarea>
-          </div>
+            <label class="form-label" for="action-reason">${escapeHtml(prompt.label)} <span class="required">*</span></label>
+            <textarea id="action-reason" class="form-control" rows="3" placeholder="${escapeHtml(prompt.placeholder)}" required></textarea>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">${escapeHtml(prompt.hint)}</div>
+          </div>` : ''}
+          ${photoField ? `
+          <div class="form-group mb-4">
+            <label class="form-label" for="action-photos">${escapeHtml(photoField.label)} ${photoField.required ? '<span class="required">*</span>' : ''}</label>
+            <input id="action-photos" type="file" class="form-control" accept="${escapeHtml(accept)}" capture="environment" multiple>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">A clear photo of the finished work, up to 5. The citizen sees it before confirming.</div>
+            <div id="action-photos-preview" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;"></div>
+          </div>` : ''}
         `,
         footer: `
           <button class="btn btn-ghost" id="cancel-modal-btn">Cancel</button>
-          <button class="btn btn-danger" id="confirm-action-btn">Confirm Rejection</button>
+          <button class="btn ${needsReason && prompt.danger ? 'btn-danger' : 'btn-primary'}" id="confirm-action-btn">${escapeHtml(needsReason ? prompt.confirm : label)}</button>
         `,
         onClose: () => {}
       });
 
+      const photoInput = document.getElementById('action-photos');
+      if (photoInput) {
+        photoInput.addEventListener('change', () => {
+          const preview = document.getElementById('action-photos-preview');
+          preview.innerHTML = '';
+          for (const f of photoInput.files) {
+            const img = document.createElement('img');
+            img.src = URL.createObjectURL(f);
+            img.alt = f.name;
+            img.style.cssText = 'width:72px; height:72px; object-fit:cover; border-radius:6px; border:1px solid var(--border);';
+            preview.appendChild(img);
+          }
+        });
+      }
+
       document.getElementById('cancel-modal-btn').addEventListener('click', closeModal);
       document.getElementById('confirm-action-btn').addEventListener('click', async () => {
-        const reason = document.getElementById('action-reason').value.trim();
-        if (!reason) {
-          toastError('Reason is required for rejection');
+        const reason = needsReason ? document.getElementById('action-reason').value.trim() : null;
+        if (needsReason && !reason) {
+          toastError(prompt.missing);
+          return;
+        }
+        const photos = photoInput ? [...photoInput.files] : [];
+        if (photoField && photoField.required && !photos.length) {
+          toastError('Add a photo of the finished work');
+          return;
+        }
+        if (photos.length > 5) {
+          toastError('At most 5 photos');
           return;
         }
         closeModal();
-        executeTransition(entityId, toStatus, reason);
+        executeTransition(entityId, toStatus, reason, photos);
       });
     } else {
       showModal({
@@ -547,9 +676,9 @@ function attachActionListeners(entityId) {
   });
 }
 
-async function executeTransition(entityId, toStatus, reason) {
+async function executeTransition(entityId, toStatus, reason, photos = []) {
   try {
-    const res = await apiEntities.transition(entityId, toStatus, reason);
+    const res = await apiEntities.transition(entityId, toStatus, reason, photos);
     toastSuccess(res.message || `Status updated to ${toStatus}`);
     renderEntityDetail({ id: entityId });
   } catch (err) {
@@ -661,19 +790,19 @@ function caseVerdict(panel, entity) {
   const s = panel.suggestion;
   const missing = panel.checklist.filter((i) => i.required && !i.present);
   if (!s) {
-    return { tone: 'idle', icon: '•', title: 'No action for you right now', detail: panel.suggestion_none_reason || 'No rule points to a single action.' };
+    return { tone: 'idle', icon: icon('dot', { size: 14, strokeWidth: 2.5 }), title: 'No action for you right now', detail: panel.suggestion_none_reason || 'No rule points to a single action.' };
   }
   if (s.outcome === 'dismissed') {
     return { tone: 'idle', icon: '•', title: 'Suggestion dismissed', detail: 'All workflow actions are still available in the actions box.' };
   }
   const label = formatActionLabel(entity.status, s.to_status);
   if (s.to_status === 'rejected') {
-    return { tone: 'stop', icon: '!', title: `${plural(missing.length || 1, 'required item')} missing`, detail: s.reason, label };
+    return { tone: 'stop', icon: icon('alertCircle', { size: 18, strokeWidth: 2.5 }), title: `${plural(missing.length || 1, 'required item')} missing`, detail: s.reason, label };
   }
   if (panel.flags.length) {
-    return { tone: 'review', icon: '?', title: `Complete, but ${plural(panel.flags.length, 'flag')} to check`, detail: s.reason, label };
+    return { tone: 'review', icon: icon('help', { size: 18, strokeWidth: 2.5 }), title: `Complete, but ${plural(panel.flags.length, 'flag')} to check`, detail: s.reason, label };
   }
-  return { tone: 'go', icon: '✓', title: 'Complete and ready', detail: s.reason, label };
+  return { tone: 'go', icon: icon('check', { size: 18, strokeWidth: 2.5 }), title: 'Complete and ready', detail: s.reason, label };
 }
 
 function renderCasePanel(panel, entity) {
@@ -725,7 +854,7 @@ function renderCasePanel(panel, entity) {
   const items = [...panel.checklist].sort((a, b) => order(a) - order(b));
   const itemRow = (i) => {
     const state = i.present ? 'ok' : (i.required ? 'miss' : 'opt');
-    const mark = i.present ? '✓' : (i.required ? '✕' : '–');
+    const mark = icon(i.present ? 'check' : (i.required ? 'close' : 'minus'), { size: 14, strokeWidth: 2.5 });
     const meta = [
       i.kind === 'document' ? (i.present && i.count ? plural(i.count, 'file') : 'document') : null,
       i.required ? null : 'optional',

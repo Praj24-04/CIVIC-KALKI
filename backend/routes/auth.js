@@ -3,6 +3,7 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const prisma = require('../db');
 const { verifyToken, createHttpError, getJwtSecret } = require('../middleware/checkRole');
+const { newAccountIdentity, checkPassword } = require('../services/accounts');
 
 const router = express.Router();
 
@@ -93,26 +94,10 @@ function signToken(user) {
 // ── POST /auth/signup ─────────────────────────────────────────────────────────
 router.post('/signup', async (req, res, next) => {
   try {
-    const { name, email, password } = req.body;
-
-    if (!name || typeof name !== 'string' || name.trim() === '') {
-      return next(createHttpError('"name" is required and must be a non-empty string.', 400));
-    }
-
-    if (!email || typeof email !== 'string' || email.trim() === '') {
-      return next(createHttpError('"email" is required and must be a non-empty string.', 400));
-    }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email.trim())) {
-      return next(createHttpError('Invalid email format.', 400));
-    }
-
-    if (!password || typeof password !== 'string' || password.length < 8) {
-      return next(createHttpError('"password" is required and must be at least 8 characters long.', 400));
-    }
-
-    const normalizedEmail = email.trim().toLowerCase();
+    const { password } = req.body;
+    // Same name, email and password rules as the admin's "Add user" (services/accounts.js). Throws 400.
+    const { name: cleanName, email: normalizedEmail } = newAccountIdentity(req.body);
+    checkPassword(password);
 
     const existingUser = await prisma.user.findUnique({
       where: { email: normalizedEmail },
@@ -127,7 +112,7 @@ router.post('/signup', async (req, res, next) => {
     // Always create as citizen, ignoring any sent role or assignedArea
     const user = await prisma.user.create({
       data: {
-        name: name.trim(),
+        name: cleanName,
         email: normalizedEmail,
         password_hash: passwordHash,
         role: 'citizen',

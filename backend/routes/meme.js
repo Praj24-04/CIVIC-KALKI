@@ -23,6 +23,7 @@ const express = require('express');
 const router = express.Router();
 const path = require('path');
 const fs = require('fs');
+const { isAfterApproval } = require('../services/publicStages');
 const multer = require('multer');
 const sharp = require('sharp');
 const UPLOAD_DIR = path.join(__dirname, '..', 'campaign_uploads');
@@ -113,13 +114,11 @@ function checkCategoryEligibility(category) {
   return { eligible: true, templateTypes, category };
 }
 
+// Only the admin regulates civic memes (review, publish, reject, hold); see
+// docs/PLAN.md "Civic Buzz: admin-only review" and docs/ROLE_MATRIX.md.
 function canModerateCampaign(user, campaign) {
   if (!user || !campaign) return false;
-  if (user.role === 'admin') return true;
-  if (user.role === 'coordinator_general') return campaign.area === 'Unassigned';
-  return user.role === 'coordinator_area' &&
-    Boolean(user.assignedArea || user.assigned_area) &&
-    String(user.assignedArea || user.assigned_area).toLowerCase() === String(campaign.area || '').toLowerCase();
+  return user.role === 'admin';
 }
 
 function parameterValueMap(parameterValues) {
@@ -161,7 +160,8 @@ async function checkEligibility(issueId) {
 
   if (!issue) return { eligible: false, reason: 'Issue not found.', templateTypes: [] };
 
-  if (!PUBLICLY_VISIBLE_STATUSES.includes(issue.status || '')) {
+  // Approved, or a later step in its module's workflow (work started, fixed…).
+  if (!PUBLICLY_VISIBLE_STATUSES.includes(issue.status || '') && !isAfterApproval(issue)) {
     return {
       eligible: false,
       reason: 'This issue has not yet been verified and approved. Memes can only be created for publicly visible issues.',
@@ -735,8 +735,8 @@ router.post('/campaigns/:id/transition', verifyToken, async (req, res, next) => 
         return next(createError('You can only unpublish your own campaign.', 403));
       }
     } else {
-      if (!['coordinator_area', 'coordinator_general', 'admin'].includes(req.user.role)) {
-        return next(createError('Only a moderator can approve, reject, or place a campaign under review.', 403));
+      if (req.user.role !== 'admin') {
+        return next(createError('Only the admin can approve, reject, or place a campaign under review.', 403));
       }
       if (Number(campaign.owner_user_id) === Number(req.user.user_id) && to_status === 'published') {
         return next(createError('Authors cannot approve or publish their own campaigns.', 403));
@@ -889,7 +889,7 @@ router.post('/campaigns/:id/event', async (req, res, next) => {
 });
 
 // -- GET /meme/campaigns/:id/impact — impact counts --------------------------
-router.get('/campaigns/:id/impact', verifyToken, checkRole(['coordinator_area', 'coordinator_general', 'admin', 'director']), async (req, res, next) => {
+router.get('/campaigns/:id/impact', verifyToken, checkRole(['admin', 'director']), async (req, res, next) => {
   try {
     const campaignId = parsePositiveInt(req.params.id, 'id');
     const campaign = await prisma.entity.findUnique({
@@ -1107,7 +1107,7 @@ router.get('/campaigns/:id', async (req, res, next) => {
 });
 
 // -- GET /meme/campaigns — list all campaigns (admin/coordinator moderation) --
-router.get('/campaigns', verifyToken, checkRole(['coordinator_area', 'coordinator_general', 'admin']), async (req, res, next) => {
+router.get('/campaigns', verifyToken, checkRole(['admin']), async (req, res, next) => {
   try {
     const { status, area } = req.query;
     const campaignTypeId = await getCampaignEntityTypeId();
@@ -1115,12 +1115,6 @@ router.get('/campaigns', verifyToken, checkRole(['coordinator_area', 'coordinato
     const where = { entity_type_id: campaignTypeId };
     if (status) where.status = status;
     if (area) where.area = area;
-    if (req.user.role === 'coordinator_area') {
-      if (!req.user.assignedArea) return res.json({ success: true, data: [] });
-      where.area = req.user.assignedArea;
-    } else if (req.user.role === 'coordinator_general') {
-      where.area = 'Unassigned';
-    }
 
     const campaigns = await prisma.entity.findMany({
       where,

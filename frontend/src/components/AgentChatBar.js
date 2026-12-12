@@ -11,6 +11,7 @@
  */
 
 import { navigate } from '../router.js';
+import { icon } from './icons.js';
 
 /**
  * Generate a simple UUID-like sessionId.
@@ -107,7 +108,7 @@ export function renderAgentChatBar(idPrefix = 'agent') {
           cursor:pointer; transition:background 0.2s;
           background:rgba(255,255,255,0.05);
         " data-text="garbage not collected near FC road">
-          🗑️ Garbage complaint
+          ${icon('garbage', { size: 13 })} Garbage complaint
         </span>
         <span class="${idPrefix}-chat-suggestion" style="
           font-size:0.75rem; color:rgba(255,255,255,0.6);
@@ -116,7 +117,7 @@ export function renderAgentChatBar(idPrefix = 'agent') {
           cursor:pointer; transition:background 0.2s;
           background:rgba(255,255,255,0.05);
         " data-text="I want to start a community cleanliness drive">
-          🌿 Start an initiative
+          ${icon('initiative', { size: 13 })} Start an initiative
         </span>
         <span class="${idPrefix}-chat-suggestion" style="
           font-size:0.75rem; color:rgba(255,255,255,0.6);
@@ -125,7 +126,7 @@ export function renderAgentChatBar(idPrefix = 'agent') {
           cursor:pointer; transition:background 0.2s;
           background:rgba(255,255,255,0.05);
         " data-text="what is happening with my requests">
-          📋 Check my status
+          ${icon('status', { size: 13 })} Check my status
         </span>
       </div>
     </div>

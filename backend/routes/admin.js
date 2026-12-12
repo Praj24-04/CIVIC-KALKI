@@ -99,18 +99,15 @@ router.get('/users/:id', verifyToken, checkRole(['admin']), async (req, res, nex
   }
 });
 
-const { VALID_ROLES } = require('../constants/roles');
+const bcrypt = require('bcrypt');
+const { newAccountIdentity, roleAndArea, temporaryPassword } = require('../services/accounts');
 
 // ─── POST /admin/users/:id/role — update role (admin only) ─────────────────
 router.post('/users/:id/role', verifyToken, checkRole(['admin']), async (req, res, next) => {
   try {
     const userId = parseUserId(req.params.id);
-    const { role, assignedArea } = req.body;
-    const validRoles = VALID_ROLES;
-
-    if (!role || typeof role !== 'string' || !validRoles.includes(role)) {
-      return next(createHttpError('Role is required and must be one of: citizen, coordinator_area, coordinator_general, director, admin.', 400));
-    }
+    // Same role and area rules as "Add user" (services/accounts.js). Throws 400.
+    const { role, assignedArea: nextAssignedArea } = roleAndArea(req.body.role, req.body.assignedArea);
 
     if (Number(req.user.user_id) === userId && role !== 'admin') {
       return next(createHttpError('Administrators cannot demote themselves.', 400));
@@ -122,20 +119,6 @@ router.post('/users/:id/role', verifyToken, checkRole(['admin']), async (req, re
 
     if (!current) {
       return next(createHttpError(`User with id ${userId} was not found.`, 404));
-    }
-
-    let nextAssignedArea = null;
-    if (role === 'citizen') {
-      nextAssignedArea = null;
-    } else if (role === 'coordinator_area') {
-      if (!assignedArea || typeof assignedArea !== 'string' || assignedArea.trim() === '') {
-        return next(createHttpError('assignedArea is required for coordinator_area role.', 400));
-      }
-      nextAssignedArea = assignedArea.trim();
-    } else if (role === 'coordinator_general') {
-      nextAssignedArea = 'Unassigned';
-    } else if (role === 'director' || role === 'admin') {
-      nextAssignedArea = null;
     }
 
     const updatedUser = await prisma.user.update({
@@ -159,6 +142,45 @@ router.post('/users/:id/role', verifyToken, checkRole(['admin']), async (req, re
       },
     });
   } catch (error) {
+    return next(error);
+  }
+});
+
+// ─── POST /admin/users — the admin adds an account with a role ─────────────
+// Body: { name, email, role, assignedArea? }. Role and area follow the same rules
+// as "Change Role / Area". The server generates a temporary password and returns
+// it once (only its hash is stored); the person changes it on their Profile page.
+router.post('/users', verifyToken, checkRole(['admin']), async (req, res, next) => {
+  try {
+    const { name, email } = newAccountIdentity(req.body || {});
+    const { role, assignedArea } = roleAndArea(req.body.role, req.body.assignedArea);
+
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) return next(createHttpError('An account with this email already exists.', 409));
+
+    const password = temporaryPassword();
+    const created = await prisma.user.create({
+      data: { name, email, role, assignedArea, password_hash: await bcrypt.hash(password, 12) },
+    });
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        user: {
+          user_id: created.user_id,
+          name: created.name,
+          email: created.email,
+          role: created.role,
+          assignedArea: created.assignedArea,
+          created_date: created.created_date,
+        },
+        // Shown to the admin once, to pass on. Not stored, not retrievable later.
+        temporary_password: password,
+      },
+    });
+  } catch (error) {
+    // Two admins adding the same email at once: the unique email decides.
+    if (error && error.code === 'P2002') return next(createHttpError('An account with this email already exists.', 409));
     return next(error);
   }
 });

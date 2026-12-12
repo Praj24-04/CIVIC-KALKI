@@ -10,6 +10,7 @@ const request = require('supertest');
 const app = require('../index');
 const prisma = require('../db');
 const { createTestUser, cleanupAll } = require('./helpers/authHelper');
+const { isAfterApproval } = require('../services/publicStages');
 
 const CSRF = { 'X-Requested-With': 'ck-web' };
 
@@ -221,11 +222,14 @@ describe('S1 and S2 — access control', () => {
       });
     });
 
+    // Public = approved, or a later step in the record's own module (a grievance
+    // that is being fixed or was fixed stays public; see docs/PLAN.md "Resolution steps").
     test('GET /entities returns approved records only, with no email', async () => {
       for (const query of ['', '?status=draft', '?status=submitted', `?owner_user_id=${owner.user.user_id}`]) {
         const res = await request(app).get(`/entities${query}`);
         expect(res.status).toBe(200);
-        expect(res.body.data.every((e) => String(e.status).toLowerCase() === 'approved')).toBe(true);
+        expect(res.body.data.every((e) => isAfterApproval(e))).toBe(true);
+        expect(res.body.data.some((e) => ['draft', 'submitted', 'coordinator_approved', 'rejected'].includes(String(e.status).toLowerCase()))).toBe(false);
         expect(emailKeys(res.body)).toEqual([]);
       }
       const mine = await request(app).get(`/entities?owner_user_id=${owner.user.user_id}`);

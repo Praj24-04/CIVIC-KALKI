@@ -1,5 +1,6 @@
-import { isAuthenticated, getUser } from '../auth.js';
+import { isAuthenticated, getUser, canBuzzParticipate } from '../auth.js';
 import { renderLanguageSelector, attachLanguageSelectorEvents } from '../components/languageSelector.js';
+import { icon } from '../components/icons.js';
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, c =>
@@ -274,9 +275,9 @@ export function renderHome() {
                     </div>
                     <div class="ck-mockup-body">
                       <div class="ck-mock-workflow">
-                        <div class="ck-wf-step done"><span>✓</span> Submitted</div>
+                        <div class="ck-wf-step done"><span>${icon('check', { size: 12, strokeWidth: 3 })}</span> Submitted</div>
                         <div class="ck-wf-line done"></div>
-                        <div class="ck-wf-step done"><span>✓</span> Area Review</div>
+                        <div class="ck-wf-step done"><span>${icon('check', { size: 12, strokeWidth: 3 })}</span> Area Review</div>
                         <div class="ck-wf-line active"></div>
                         <div class="ck-wf-step active"><span>${SVG.clock}</span> Director Approval</div>
                         <div class="ck-wf-line"></div>
@@ -420,9 +421,9 @@ export function renderHome() {
           <div class="ck-buzz-cta" style="display:flex; flex-direction:column; align-items:center; gap:12px;">
             <p>These aren't just memes. These are real issues waiting to be fixed.</p>
             <div style="display:flex; gap:12px; flex-wrap:wrap; justify-content:center;">
-              <a href="/meme/studio" class="ck-btn-hero" style="background:linear-gradient(135deg, #f59e0b, #ef4444); border:none; color:#fff;">
-                Open Civic Buzz Studio
-              </a>
+              ${canBuzzParticipate() ? `<a href="/buzz" class="ck-btn-hero" style="background:linear-gradient(135deg, #f59e0b, #ef4444); border:none; color:#fff;">
+                Open Civic Buzz
+              </a>` : ''}
               <a href="/signup" class="ck-btn-hero">Report Yours. We'll Actually Fix It. →</a>
             </div>
           </div>
